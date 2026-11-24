@@ -222,6 +222,7 @@
 
 #include "DeviceCore/DevFilaSystem.h"
 #include "DeviceCore/DevManager.h"
+#include "fila_manager/wgtFilaManagerStore.h"
 #include "DeviceCore/DevDefs.h"
 #include "DeviceCore/DevConfigUtil.h"
 #include "ImageMessageDialog.hpp"
@@ -7470,6 +7471,25 @@ void Sidebar::on_bed_type_change(BedType bed_type)
     if (p->combo_printer_bed != nullptr) p->combo_printer_bed->SetSelection(sel_idx);
 }
 
+// Tag each tray with the slicer preset chosen for the spool loaded in it
+// (Filament Manager > Edit > Slicer preset). PresetBundle::sync_ams_list
+// prefers that preset over the filament_id match when it is usable.
+static void apply_spool_slicer_presets(MachineObject *obj, std::map<int, DynamicPrintConfig> &trays)
+{
+    auto *store = wxGetApp().fila_manager_store();
+    if (!obj || !store) return;
+    const std::string dev_id = obj->get_dev_id();
+    for (auto &entry : trays) {
+        DynamicPrintConfig &tray = entry.second;
+        if (!tray.has("ams_id") || !tray.has("slot_id")) continue;
+        const FilamentSpool *spool = store->find_by_slot(dev_id, tray.opt_string("ams_id", 0u), tray.opt_string("slot_id", 0u));
+        if (!spool) continue;
+        const std::string preset = get_spool_slicer_preset(spool->spool_id);
+        if (!preset.empty())
+            tray.set_key_value("filament_settings_id", new ConfigOptionStrings{preset});
+    }
+}
+
 std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject* obj)
 {
     if (!obj) return {};
@@ -7478,7 +7498,11 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     assert(preset_bundle);
 
     // for machines like N1X, which treat hotends as logical extruders
-    if (obj->GetNozzleRack()->IsDirectConnectedRack()) { return build_filament_ams_list_for_n1x(obj); }
+    if (obj->GetNozzleRack()->IsDirectConnectedRack()) {
+        auto n1x_list = build_filament_ams_list_for_n1x(obj);
+        apply_spool_slicer_presets(obj, n1x_list);
+        return n1x_list;
+    }
 
     std::map<int, DynamicPrintConfig> filament_ams_list;
     if (obj->ams_support_virtual_tray) {
@@ -7526,6 +7550,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
             }
         }
     }
+    apply_spool_slicer_presets(obj, filament_ams_list);
     return filament_ams_list;
 }
 

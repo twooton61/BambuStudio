@@ -271,6 +271,9 @@ export function AddEditDialog({
   const [totalNetWeight, setTotalNetWeight] = useState(1000);
   const [currentNetWeight, setCurrentNetWeight] = useState(1000);
   const [note, setNote] = useState('');
+  // Fork: slicer preset loaded for this spool on AMS sync (local only).
+  const [slicerPreset, setSlicerPreset] = useState('');
+  const [slicerPresetOptions, setSlicerPresetOptions] = useState<{ name: string; label: string; is_user?: boolean }[]>([]);
   const [quantity, setQuantity] = useState(1);
 
   // AMS state
@@ -375,12 +378,14 @@ export function AddEditDialog({
         : Math.round(netInit * pct / 100);
       setCurrentNetWeight(curNet);
       setNote(initSpool.note || '');
+      setSlicerPreset(initSpool.slicer_preset || '');
     } else {
       setBrand(''); setMaterialType(''); setSeries('');
       setColorCode(''); setCustomColors([]); setColorName('');
       setColors([]); setColorType(2);
       setTotalNetWeight(1000); setCurrentNetWeight(1000);
       setNote('');
+      setSlicerPreset('');
     }
     // STUDIO-17977 follow-up: depend on initSpool / prefilledSpool, not just
     // `open`. The same dialog instance is reused for "edit a spool" and
@@ -702,6 +707,27 @@ export function AddEditDialog({
   // dispatch and setColorCandidates, so a fallback effect re-run (or a
   // concurrent primary/fallback kick) would re-issue the same query_for_id.
   const candidateLoadInflight = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!open || !isEdit) { setSlicerPresetOptions([]); return; }
+    let cancelled = false;
+    void requestRpc<{
+      module: 'filament'; submod: 'preset'; action: 'list_names';
+      payload: { type: string };
+    }, BridgeResponseBody>({
+      module: 'filament', submod: 'preset', action: 'list_names',
+      payload: { type: materialType || '' },
+    }).then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.value.error_code === 0) {
+        const payload = res.value.payload as unknown as { presets?: { name: string; label: string; is_user?: boolean }[] };
+        setSlicerPresetOptions(Array.isArray(payload?.presets) ? payload.presets : []);
+      } else {
+        setSlicerPresetOptions([]);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [open, isEdit, materialType, requestRpc]);
+
   const handleCreateCustomFilament = useCallback(() => {
     const vendor = brand.trim();
     if (!vendor) return;
@@ -1182,6 +1208,7 @@ export function AddEditDialog({
       net_weight: currentNetWeight,
       remain_percent: remainPct,
       note,
+      ...(isEdit ? { slicer_preset: slicerPreset } : {}),
       setting_id: matchedCloudFilamentId
         || matchedPresetItem?.filament_id
         || initSpool?.setting_id
@@ -2642,6 +2669,27 @@ export function AddEditDialog({
                 </div>
               </div>
             </div>
+
+            {isEdit && (
+              <div className="flex flex-col gap-[4px]">
+                <label className="text-[12px] leading-[19px] text-fm-text-secondary">{t('Slicer Preset')}</label>
+                <select
+                  data-testid="slicer-preset-select"
+                  className="bg-fm-inner2 border-none rounded-[6px] h-[32px] px-[8px] text-fm-text-strong text-[12px] leading-[19px] outline-none w-full focus:shadow-[0_0_0_1px_var(--color-fm-brand)]"
+                  value={slicerPreset}
+                  onChange={(e) => setSlicerPreset(e.target.value)}
+                >
+                  <option value="">{t('Automatic (match by filament)')}</option>
+                  {slicerPreset && !slicerPresetOptions.some((o) => o.name === slicerPreset) && (
+                    <option value={slicerPreset}>{slicerPreset}</option>
+                  )}
+                  {slicerPresetOptions.map((o) => (
+                    <option key={o.name} value={o.name}>{o.is_user ? `${o.label} (${t('User')})` : o.label}</option>
+                  ))}
+                </select>
+                <span className="text-[11px] leading-[16px] text-fm-text-gray">{t('Loaded into the project when this spool is synced from the AMS.')}</span>
+              </div>
+            )}
 
             <div className="flex flex-col gap-[4px]">
               <label className="text-[12px] leading-[19px] text-fm-text-secondary">{t('Note')}</label>

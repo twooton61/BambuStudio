@@ -180,6 +180,11 @@ private:
     bool                                 m_dirty = false;
 };
 
+// Slicer preset chosen for a spool, kept locally in AppConfig because the
+// cloud spool record has no field for it. Empty means "match by filament_id".
+std::string get_spool_slicer_preset(const std::string& spool_id);
+void        set_spool_slicer_preset(const std::string& spool_id, const std::string& preset_name);
+
 }} // namespace Slic3r::GUI
 
 #endif // slic3r_wgtFilaManagerStore_h_

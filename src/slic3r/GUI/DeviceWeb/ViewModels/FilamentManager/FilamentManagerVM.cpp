@@ -357,6 +357,19 @@ nlohmann::json FilamentManagerVM::HandleSpool(const std::string& action, const n
     }
     if (action == "update") {
         const std::string updated_id = payload.value("spool_id", "");
+        // The slicer preset is local-only: save it and keep it out of the cloud patch.
+        nlohmann::json cloud_payload = payload;
+        if (cloud_payload.is_object() && cloud_payload.contains("slicer_preset")) {
+            if (store && !updated_id.empty() && store->get_spool(updated_id) != nullptr) {
+                const auto& v = cloud_payload["slicer_preset"];
+                set_spool_slicer_preset(updated_id, v.is_string() ? v.get<std::string>() : std::string());
+            }
+            cloud_payload.erase("slicer_preset");
+            if (cloud_payload.size() <= 1) {
+                publish_sync_state();
+                return MakeResp("spool", action, 0, "", build_spool_list());
+            }
+        }
         bool can_update = false;
         if (store && !updated_id.empty()) {
             can_update = store->get_spool(updated_id) != nullptr;
@@ -365,15 +378,15 @@ nlohmann::json FilamentManagerVM::HandleSpool(const std::string& action, const n
                                   "A spool update request was queued for cloud",
                                   {{"action", "update"},
                                    {"spool_id", updated_id},
-                                   {"patch_keys", static_cast<int>(payload.is_object() ?
-                                        payload.size() : 0)}});
+                                   {"patch_keys", static_cast<int>(cloud_payload.is_object() ?
+                                        cloud_payload.size() : 0)}});
             } else {
                 publish_debug_log("data", "warn", "Local spool patch skipped",
                                   "apply_patch could not find the target spool",
                                   {{"action", "update"}, {"spool_id", updated_id}});
             }
         }
-        if (disp && can_update) disp->enqueue_push_update(updated_id, payload);
+        if (disp && can_update) disp->enqueue_push_update(updated_id, cloud_payload);
         publish_sync_state();
         return MakeResp("spool", action, 0, "", build_spool_list());
     }
@@ -384,6 +397,7 @@ nlohmann::json FilamentManagerVM::HandleSpool(const std::string& action, const n
                               "A spool delete request was queued for cloud",
                               {{"action", "remove"}, {"spool_id", sid}});
         }
+        if (!sid.empty()) set_spool_slicer_preset(sid, "");
         if (disp && !sid.empty()) disp->enqueue_push_delete({sid});
         publish_sync_state();
         return MakeResp("spool", action, 0, "", build_spool_list());
@@ -529,6 +543,25 @@ nlohmann::json FilamentManagerVM::HandlePreset(const std::string& action, const 
 {
     if (action == "list") {
         return MakeResp("preset", action, 0, "", build_preset_options());
+    }
+    if (action == "list_names") {
+        // Every preset the current printer can use, optionally limited to one
+        // material type, for the per-spool "Slicer preset" picker.
+        const std::string type = payload.value("type", "");
+        nlohmann::json items = nlohmann::json::array();
+        if (auto* bundle = wxGetApp().preset_bundle) {
+            for (const Preset& p : bundle->filaments.get_presets()) {
+                if (!p.is_visible || !p.is_compatible || p.is_default || p.is_project_embedded) continue;
+                if (!type.empty()) {
+                    const auto* ft = p.config.option<ConfigOptionStrings>("filament_type");
+                    if (!ft || ft->values.empty() || ft->values.front() != type) continue;
+                }
+                std::string label = bundle->filaments.get_preset_alias(const_cast<Preset &>(p), true);
+                if (label.empty()) label = p.name;
+                items.push_back({{"name", p.name}, {"label", label}, {"is_user", !p.is_system}});
+            }
+        }
+        return MakeResp("preset", action, 0, "", {{"presets", items}});
     }
     if (action == "create_custom") {
         const std::string vendor = payload.value("vendor", "");
@@ -756,6 +789,11 @@ nlohmann::json FilamentManagerVM::build_spool_list()
         return nlohmann::json::array();
     nlohmann::json spools = store ? store->spools_to_json() : nlohmann::json::array();
     if (!spools.is_array()) return spools;
+
+    for (auto& sp_json : spools) {
+        if (sp_json.is_object())
+            sp_json["slicer_preset"] = get_spool_slicer_preset(sp_json.value("spool_id", std::string()));
+    }
 
     auto* clr_query = wxGetApp().get_filament_color_code_query();
     if (!clr_query) return spools;

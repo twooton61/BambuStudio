@@ -25,6 +25,8 @@ export interface Spool {
   favorite: boolean;
   entry_method: string;  // "manual" | "ams_sync" | "rfid"
   note: string;
+  // Fork: slicer preset chosen for this spool (local only, not synced to cloud).
+  slicer_preset?: string;
   tag_uid?: string;
   tray_id_name?: string;
   setting_id?: string;

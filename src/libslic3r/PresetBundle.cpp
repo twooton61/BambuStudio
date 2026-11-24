@@ -3068,6 +3068,20 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
         auto iter = std::find_if(filaments.begin(), filaments.end(), [this, &filament_id, &has_type, filament_type](auto &f) {
             has_type |= f.config.opt_string("filament_type", 0u) == filament_type;
             return f.is_compatible && filaments.get_preset_base(f) == &f && f.filament_id == filament_id; });
+        // A slicer preset chosen for the spool in this tray (set by the GUI from
+        // Filament Manager) wins over the filament_id match, as long as it fits
+        // the printer and is the same material type.
+        if (ams.has("filament_settings_id")) {
+            const std::string wanted = ams.opt_string("filament_settings_id", 0u);
+            if (!wanted.empty()) {
+                auto chosen = std::find_if(filaments.begin(), filaments.end(), [&wanted, &filament_type](auto &f) {
+                    return f.is_compatible && f.name == wanted && f.config.opt_string("filament_type", 0u) == filament_type; });
+                if (chosen != filaments.end())
+                    iter = chosen;
+                else
+                    BOOST_LOG_TRIVIAL(info) << "tray " << tray_name << ": spool preset \"" << wanted << "\" not usable, falling back to filament_id match";
+            }
+        }
         if (iter == filaments.end()) {
             // Why it failed, not just that it did: the three conditions above fail for very different
             // reasons (no such material locally / the material exists but not for the printer in use /

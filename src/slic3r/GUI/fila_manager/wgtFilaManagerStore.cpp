@@ -529,4 +529,26 @@ bool wgtFilaManagerStore::apply_mount_diff(
     return changed;
 }
 
+// ---------- per-spool slicer preset ----------
+
+static constexpr const char* SPOOL_SLICER_PRESET_SECTION = "spool_slicer_presets";
+
+std::string get_spool_slicer_preset(const std::string& spool_id)
+{
+    auto* cfg = wxGetApp().app_config;
+    if (!cfg || spool_id.empty()) return {};
+    return cfg->get(SPOOL_SLICER_PRESET_SECTION, spool_id);
+}
+
+void set_spool_slicer_preset(const std::string& spool_id, const std::string& preset_name)
+{
+    auto* cfg = wxGetApp().app_config;
+    if (!cfg || spool_id.empty()) return;
+    if (preset_name.empty())
+        cfg->erase(SPOOL_SLICER_PRESET_SECTION, spool_id);
+    else
+        cfg->set(SPOOL_SLICER_PRESET_SECTION, spool_id, preset_name);
+    cfg->save();
+}
+
 }} // namespace Slic3r::GUI
