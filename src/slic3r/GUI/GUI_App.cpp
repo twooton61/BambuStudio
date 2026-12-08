@@ -114,6 +114,7 @@
 #include "Mouse3DController.hpp"
 #include "RemovableDriveManager.hpp"
 #include "InstanceCheck.hpp"
+#include "fila_manager/FilamentImport.hpp"
 #include "NotificationManager.hpp"
 #include "UnsavedChangesDialog.hpp"
 #include "SavePresetDialog.hpp"
@@ -1330,6 +1331,10 @@ void GUI_App::post_init()
     assert(initialized());
     if (! this->initialized())
         throw Slic3r::RuntimeError("Calling post_init() while not yet initialized");
+
+#ifdef __linux__
+    start_filament_import(*this);
+#endif
 
     if (app_config->get("sync_user_preset") == "true") {
         if (m_agent) { start_sync_user_preset(); }
@@ -2572,6 +2577,9 @@ void GUI_App::init_networking_callbacks()
 
 GUI_App::~GUI_App()
 {
+#ifdef __linux__
+    stop_filament_import();
+#endif
     BOOST_LOG_TRIVIAL(info) << boost::format("enter");
     if (app_config != nullptr) {
         BOOST_LOG_TRIVIAL(info) << boost::format("destroy app_config");
@@ -3063,6 +3071,9 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+#ifdef __linux__
+    stop_filament_import();
+#endif
 #ifdef __APPLE__
     UnRegisterMacPowerCallBack();
 #endif
@@ -5526,6 +5537,9 @@ void GUI_App::request_user_login(int online_login)
 
 void GUI_App::request_user_logout()
 {
+#ifdef __linux__
+    invalidate_filament_import_session();
+#endif
     m_homepage_server_connect_failed = false;
     sync_left_server_connect_status();
 
@@ -6238,6 +6252,9 @@ void GUI_App::on_update_machine_list(wxCommandEvent &evt)
 
 void GUI_App::on_user_login_handle(wxCommandEvent &evt)
 {
+#ifdef __linux__
+    invalidate_filament_import_session();
+#endif
     if (!m_agent || !m_agent->is_user_login()) { return; }
 
     int online_login = evt.GetInt();

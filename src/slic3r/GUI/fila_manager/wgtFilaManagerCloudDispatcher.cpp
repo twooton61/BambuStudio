@@ -106,7 +106,7 @@ void wgtFilaManagerCloudDispatcher::enqueue_pull()
                                    "A cloud pull operation was queued",
                                    nlohmann::json::object());
     m_pending_pull_queued = true;
-    m_queue.push_back([this]() { run_pull_op(); });
+    m_queue.push_back({[this]() { run_pull_op(); }, {}});
     schedule_next();
 }
 
@@ -115,7 +115,7 @@ void wgtFilaManagerCloudDispatcher::enqueue_push_create(const FilamentSpool& spo
     wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher enqueue push_create",
                                    "A create push operation was queued",
                                    {{"setting_id", spool.filament_id}});
-    m_queue.push_back([this, spool]() { run_push_create_op(spool); });
+    m_queue.push_back({[this, spool]() { run_push_create_op(spool); }, {}});
     schedule_next();
 }
 
@@ -124,7 +124,7 @@ void wgtFilaManagerCloudDispatcher::enqueue_create_and_bind(const FilamentSpool&
     BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] enqueue create_and_bind " << KV(log_key::dev_id, target.dev_id) << " "
                             << KV(log_key::ams_id, target.ams_id) << KV(log_key::slot_id, target.slot_id)
                             << KV(log_key::filament_id, spool.filament_id);
-    m_queue.push_back([this, spool, target]() { run_create_and_bind_op(spool, target); });
+    m_queue.push_back({[this, spool, target]() { run_create_and_bind_op(spool, target); }, {}});
     schedule_next();
 }
 
@@ -139,9 +139,9 @@ void wgtFilaManagerCloudDispatcher::enqueue_push_update(const std::string& spool
                                     {"patch_keys", local_patch.is_object() ?
                                         static_cast<int>(local_patch.size()) : 0}});
     nlohmann::json patch_copy = local_patch.is_object() ? local_patch : nlohmann::json::object();
-    m_queue.push_back([this, spool_id, patch_copy, on_cloud_ok]() {
+    m_queue.push_back({[this, spool_id, patch_copy, on_cloud_ok]() {
         run_push_update_op(spool_id, patch_copy, on_cloud_ok);
-    });
+    }, {}});
     schedule_next();
 }
 
@@ -151,21 +151,35 @@ void wgtFilaManagerCloudDispatcher::enqueue_push_delete(const std::vector<std::s
     wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher enqueue push_delete",
                                    "A delete push operation was queued",
                                    {{"spool_ids", spool_ids}, {"count", static_cast<int>(spool_ids.size())}});
-    m_queue.push_back([this, spool_ids]() { run_push_delete_op(spool_ids); });
+    m_queue.push_back({[this, spool_ids]() { run_push_delete_op(spool_ids); }, {}});
     schedule_next();
 }
+
+#ifdef __linux__
+void wgtFilaManagerCloudDispatcher::enqueue_spool_import(
+    std::function<void(std::function<void()>)> run, std::function<void()> on_drop)
+{
+    m_queue.push_back({[this, run = std::move(run)] {
+        run([this] { on_op_done(); });
+    }, std::move(on_drop)});
+    schedule_next();
+}
+#endif
 
 void wgtFilaManagerCloudDispatcher::clear_pending()
 {
     // Keep the in-flight op running; caller is responsible for ignoring its
     // eventual outcome via observer state.
-    const size_t n = m_queue.size();
+    auto dropped = std::move(m_queue);
     m_queue.clear();
     // Any pending pull we were holding was just dropped; allow future
     // enqueue_pull() calls to queue a fresh one again.
     m_pending_pull_queued = false;
-    if (n > 0) {
-        BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] clear_pending dropped " << n << " op(s)";
+    if (!dropped.empty())
+        BOOST_LOG_TRIVIAL(info) << "[CloudDispatcher] clear_pending dropped " << dropped.size() << " op(s)";
+    for (const auto &entry : dropped) {
+        if (entry.on_drop)
+            entry.on_drop();
     }
 }
 
@@ -178,7 +192,7 @@ void wgtFilaManagerCloudDispatcher::schedule_next()
     if (m_busy) return;
     if (m_queue.empty()) return;
 
-    Op op = std::move(m_queue.front());
+    Op op = std::move(m_queue.front().run);
     m_queue.pop_front();
 
     m_busy = true;
@@ -595,9 +609,9 @@ void wgtFilaManagerCloudDispatcher::enqueue_sync_ams(
     wxGetApp().emit_fila_debug_log("data", "info", "Dispatcher enqueue sync_ams",
                                    "An AMS sync operation was queued",
                                    {{"item_count", static_cast<int>(params.items.size())}});
-    m_queue.push_back([this, p = std::move(params), on_cloud_ok]() mutable {
+    m_queue.push_back({[this, p = std::move(params), on_cloud_ok]() mutable {
         run_sync_ams_op(std::move(p), on_cloud_ok);
-    });
+    }, {}});
     schedule_next();
 }
 

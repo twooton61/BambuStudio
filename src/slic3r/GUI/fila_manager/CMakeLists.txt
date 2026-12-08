@@ -19,4 +19,12 @@ list(APPEND SLIC3R_GUI_SOURCES
     GUI/fila_manager/AmsAutoPushThrottle.h
     GUI/fila_manager/AmsAutoPushThrottle.cpp
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND SLIC3R_GUI_SOURCES
+        GUI/fila_manager/FilamentImport.hpp
+        GUI/fila_manager/FilamentImport.cpp
+        GUI/fila_manager/FilamentImportSocket.hpp
+        GUI/fila_manager/FilamentImportSocket.cpp
+    )
+endif()
 set(SLIC3R_GUI_SOURCES ${SLIC3R_GUI_SOURCES} PARENT_SCOPE)

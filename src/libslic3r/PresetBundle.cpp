@@ -4,6 +4,7 @@
 #include "Semver.hpp"
 #include "FilamentMixer.hpp"
 #include "nlohmann/json.hpp"
+#include "PresetImport.hpp"
 #include "libslic3r.h"
 #include "I18N.hpp"
 #include "Utils.hpp"
@@ -1320,6 +1321,32 @@ PresetsConfigSubstitutions PresetBundle::import_presets(std::vector<std::string>
     return substitutions;
 }
 
+PreparedPresetConfig prepare_preset_config(PresetCollection &collection, DynamicPrintConfig config)
+{
+    const auto *inherits = config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS);
+    const std::string parent_name = inherits ? inherits->value : std::string();
+    if (parent_name.empty()) {
+        const Preset &default_preset = collection.default_preset_for(config);
+        DynamicPrintConfig resolved = default_preset.config;
+        resolved.apply(std::move(config));
+        extend_default_config_length(resolved, {}, true, default_preset.config);
+        return {std::move(resolved), {}};
+    }
+
+    const Preset *parent = collection.find_preset(parent_name, false, true);
+    if (!parent)
+        return {DynamicPrintConfig(), parent_name};
+
+    // Keep nullable variant slots inherited from the parent.
+    DynamicPrintConfig resolved = parent->config;
+    std::string extruder_id_name, extruder_variant_name;
+    std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
+    Preset::get_extruder_names_and_keysets(collection.type(), extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
+    extend_default_config_length(config, parent->config, false, {});
+    resolved.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
+    return {std::move(resolved), {}};
+}
+
 bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            substitutions,
                                        std::string &                           file,
                                        std::function<int(std::string const &)> override_confirm,
@@ -1368,41 +1395,15 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
             return false;
         }
 
-        DynamicPrintConfig new_config;
-        Preset *           inherit_preset  = nullptr;
-        ConfigOption *     inherits_config = config.option(BBL_JSON_KEY_INHERITS);
-        std::string        inherits_value;
-        if (inherits_config) {
-            ConfigOptionString *option_str = dynamic_cast<ConfigOptionString *>(inherits_config);
-            inherits_value                 = option_str->value;
-            inherit_preset                 = collection->find_preset(inherits_value, false, true);
+        const auto *inherits = config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS);
+        const std::string inherits_value = inherits ? inherits->value : std::string();
+        PreparedPresetConfig prepared = prepare_preset_config(*collection, std::move(config));
+        if (!prepared.missing_parent.empty()) {
+            BOOST_LOG_TRIVIAL(warning) << boost::format("can not find inherit preset for user preset %1%, just skip") % name;
+            return false;
         }
-        if (inherit_preset) {
-            new_config = inherit_preset->config;
-            // Merge child diff onto parent the same way PresetCollection::load_presets() does,
-            // so that "nil" sentinel slots in nullable variant arrays (e.g.
-            // nozzle_temperature == ["270","nil"]) fall back to the parent's value instead of
-            // leaking INT_MAX into the active config via DynamicPrintConfig::apply().
-            std::string            extruder_id_name, extruder_variant_name;
-            std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
-            Preset::get_extruder_names_and_keysets(collection->type(), extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
-
-            extend_default_config_length(config, inherit_preset->config, false, {});
-            new_config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
-        } else {
-            // We support custom root preset now
-            auto inherits_config2 = dynamic_cast<ConfigOptionString *>(inherits_config);
-            if (inherits_config2 && !inherits_config2->value.empty()) {
-                // we should skip this preset here
-                BOOST_LOG_TRIVIAL(warning) << boost::format("can not find inherit preset for user preset %1%, just skip") % name;
-                return false;
-            }
-            // Find a default preset for the config. The PrintPresetCollection provides different default preset based on the "printer_technology" field.
-            const Preset &default_preset = collection->default_preset_for(config);
-            new_config                   = default_preset.config;
-            new_config.apply(std::move(config));
-            extend_default_config_length(new_config, {}, true, default_preset.config);
-        }
+        Preset *inherit_preset = inherits_value.empty() ? nullptr : collection->find_preset(inherits_value, false, true);
+        DynamicPrintConfig &new_config = prepared.config;
 
         Preset &preset     = collection->load_preset(collection->path_from_name(name, inherit_preset == nullptr), name, std::move(new_config), false);
         if (key_values.find(BBL_JSON_KEY_FILAMENT_ID) != key_values.end())

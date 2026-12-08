@@ -634,6 +634,9 @@ public:
     Preset&         get_edited_preset()         { return m_edited_preset; }
     const Preset&   get_edited_preset() const   { return m_edited_preset; }
 
+    // Publish a newly persisted preset without resetting the active edits.
+    bool insert_saved_preset(Preset preset);
+
     // Return the last saved preset.
 //  const Preset&   get_saved_preset() const { return m_saved_preset; }
 

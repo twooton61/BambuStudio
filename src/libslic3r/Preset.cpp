@@ -2564,6 +2564,20 @@ Preset& PresetCollection::load_preset(const std::string &path, const std::string
     return preset;
 }
 
+bool PresetCollection::insert_saved_preset(Preset preset)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto position = find_preset_internal(preset.name);
+    if (position != m_presets.end() && position->name == preset.name)
+        return false;
+    const bool precedes_selection = position <= m_presets.begin() + m_idx_selected;
+    set_custom_preset_alias(preset);
+    m_presets.emplace(position, std::move(preset));
+    if (precedes_selection)
+        ++m_idx_selected;
+    return true;
+}
+
 bool PresetCollection::clone_presets(std::vector<Preset const *> const &presets, std::vector<std::string> &failures, std::function<void(Preset &, Preset::Type &)> modifier, bool force_rewritten)
 {
     std::vector<Preset> new_presets;

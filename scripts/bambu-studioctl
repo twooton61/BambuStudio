@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Send a filament import request to a running Linux Bambu Studio."""
+
+import argparse
+import json
+import os
+import socket
+import struct
+import sys
+import time
+from pathlib import Path
+
+MAX_PACKET = 64 * 1024
+PENDING = {"planning", "queued", "applying"}
+
+
+class StudioUnavailable(Exception):
+    pass
+
+
+def default_data_dir():
+    config_dir = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return config_dir / "BambuStudio"
+
+
+def endpoint(data_dir):
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime or not Path(runtime).is_absolute():
+        raise StudioUnavailable("XDG_RUNTIME_DIR is unavailable")
+    path_hash = 14695981039346656037
+    for byte in os.fsencode(data_dir):
+        path_hash = ((path_hash ^ byte) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return Path(runtime) / "bambu-studio-import" / f"{path_hash:016x}.sock"
+
+
+def send_request(data_dir, action, timeout, **fields):
+    request = {"version": 1, "data_dir": str(data_dir), "action": action, **fields}
+    packet = json.dumps(request, ensure_ascii=False, allow_nan=False).encode()
+    if len(packet) > MAX_PACKET:
+        raise ValueError("The request exceeds 64 KiB")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
+        connection.settimeout(timeout)
+        try:
+            connection.connect(str(endpoint(data_dir)))
+        except (FileNotFoundError, ConnectionRefusedError) as error:
+            raise StudioUnavailable("No import service for the requested Studio data directory") from error
+        credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+        _, uid, _ = struct.unpack("iII", credentials)
+        if uid != os.geteuid():
+            raise StudioUnavailable("Studio socket belongs to another user")
+        if connection.send(packet) != len(packet):
+            raise OSError("Studio did not receive the full request")
+        response, _, flags, _ = connection.recvmsg(MAX_PACKET)
+    if not response or flags & socket.MSG_TRUNC:
+        raise OSError("Studio returned an incomplete response")
+    result = json.loads(response)
+    if not isinstance(result, dict) or not isinstance(result.get("status"), str):
+        raise ValueError("Studio returned an invalid response")
+    return result
+
+
+def load_manifest(path):
+    with path.open(encoding="utf-8") as source:
+        manifest = json.load(source)
+    if not isinstance(manifest, dict):
+        raise ValueError("Manifest must be a JSON object")
+    for key in ("filament", "process"):
+        if isinstance(manifest.get(key), str):
+            with (path.parent / manifest[key]).open(encoding="utf-8") as source:
+                manifest[key] = json.load(source)
+    return manifest
+
+
+def wait_for_result(data_dir, result, deadline):
+    while result["status"] in PENDING:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(remaining, 0.25))
+        try:
+            result = send_request(data_dir, "status", 5, id=result["operation_id"])
+        except TimeoutError:
+            if time.monotonic() >= deadline:
+                break
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--datadir", type=Path, default=default_data_dir(), help="Data directory of the running Studio")
+    parser.add_argument("--wait-seconds", type=float, default=30, help="Time to wait for an import response")
+    group = parser.add_subparsers(dest="group", required=True)
+    filament = group.add_parser("filament", help="Filament Manager")
+    commands = filament.add_subparsers(dest="command", required=True)
+    context = commands.add_parser("context", help="Show the running Studio context")
+    context.add_argument("--json", action="store_true", help="Print compact JSON")
+    spools = commands.add_parser("spools", help="List one page of cloud spool IDs")
+    spools.add_argument("--offset", type=int, default=0, help="Start at this inventory offset")
+    spools.add_argument("--json", action="store_true", help="Print compact JSON")
+    importer = commands.add_parser("import", help="Plan or apply a preset and existing-spool import")
+    mode = importer.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", type=Path, metavar="MANIFEST", help="Validate and plan a manifest")
+    mode.add_argument("--apply", metavar="PLAN_ID", help="Apply a previously reviewed plan")
+    importer.add_argument("--json", action="store_true", help="Print compact JSON")
+    status = commands.add_parser("status", help="Show the current or saved result of an import")
+    status.add_argument("id")
+    status.add_argument("--json", action="store_true", help="Print compact JSON")
+    args = parser.parse_args()
+    if not 0 <= args.wait_seconds <= 3600:
+        parser.error("--wait-seconds must be between 0 and 3600")
+    data_dir = args.datadir.resolve()
+    operation_id = None
+    try:
+        result = None
+        if args.command == "context":
+            result = send_request(data_dir, "context", 5)
+        elif args.command == "spools":
+            result = send_request(data_dir, "list", 5, offset=args.offset)
+            operation_id = result.get("operation_id")
+            result = wait_for_result(data_dir, result, time.monotonic() + args.wait_seconds)
+        elif args.command == "status":
+            operation_id = args.id
+            result = send_request(data_dir, "status", 5, id=operation_id)
+        else:
+            deadline = time.monotonic() + args.wait_seconds
+            if args.dry_run is not None:
+                result = send_request(data_dir, "plan", 5, manifest=load_manifest(args.dry_run))
+                operation_id = result.get("operation_id")
+            else:
+                operation_id = args.apply
+                result = send_request(data_dir, "apply", 5, id=operation_id)
+            result = wait_for_result(data_dir, result, deadline)
+    except StudioUnavailable as error:
+        result = {"status": "failed", "error": "studio_unavailable", "detail": str(error)}
+    except TimeoutError:
+        result = {"status": "pending", "error": "studio_response_timeout"}
+    except (OSError, ValueError) as error:
+        result = {"status": "failed", "error": "client_request_failed", "detail": str(error)}
+    if operation_id:
+        result.setdefault("operation_id", operation_id)
+    print(json.dumps(result, ensure_ascii=False, indent=None if args.json else 2))
+    if result["status"] in {"ready", "complete"}:
+        return 0
+    if result["status"] in PENDING | {"pending"}:
+        return 4
+    if result["status"] in {"partial", "interrupted"}:
+        return 3
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

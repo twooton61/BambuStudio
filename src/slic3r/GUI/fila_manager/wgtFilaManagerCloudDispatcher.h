@@ -71,6 +71,12 @@ public:
     void enqueue_push_update(const std::string& spool_id,
                              const nlohmann::json& local_patch,
                              std::function<void()> on_cloud_ok = nullptr);
+#ifdef __linux__
+    // Serialize a CLI import's exact-ID read, update and read-back with UI operations.
+    // The import owns the cloud calls and never takes the UI's update-to-create path.
+    void enqueue_spool_import(std::function<void(std::function<void()>)> run,
+                              std::function<void()> on_drop);
+#endif
     // Push a batch delete for multiple spool ids.
     void enqueue_push_delete(const std::vector<std::string>& spool_ids);
     // Sync AMS tray weights to cloud via POST /my/filament/v2/ams/sync.
@@ -117,7 +123,11 @@ private:
     wgtFilaManagerCloudSync*   m_sync   = nullptr;
     wgtFilaManagerCloudClient* m_client = nullptr;
 
-    std::deque<Op> m_queue;
+    struct QueueEntry {
+        Op run;
+        Op on_drop;
+    };
+    std::deque<QueueEntry> m_queue;
     bool           m_busy     = false;
     bool           m_pulling  = false;
     // STUDIO-17956: collapse redundant post-push reconciliation pulls. Each
