@@ -1337,19 +1337,18 @@ void MainFrame::update_title()
 {
     if (!m_plater)
         return;
-    // Prepend "* " while the project has unsaved changes (#9987), on top of the project name
-    // that is already shown: in the custom topbar on Windows, and in the native window title
-    // on macOS/Linux (both set by Plater::priv::set_project_name).
-    const wxString name  = m_plater->get_project_name();
-    const wxString title = (m_plater->is_project_dirty() && !name.IsEmpty()) ? ("* " + name) : name;
+    const wxString name = m_plater->get_project_name();
+    const bool dirty = m_plater->is_project_dirty();
+    const wxString title = (dirty && !name.empty()) ? ("* " + name) : name;
+    if (m_topbar) {
+        const wxString& path = m_plater->get_project_path();
+        m_topbar->SetTitle(path.empty() ? title : (dirty ? "* " + path : path));
+    }
+
     if (title == m_title_cache)
         return;
     m_title_cache = title;
 #ifdef __WINDOWS__
-    if (m_topbar)
-        m_topbar->SetTitle(title);
-    // Also reflect the "*" in the window/taskbar title, which set_project_name builds
-    // as "<name> - BambuStudio".
     SetTitle(title + " - BambuStudio");
 #else
     SetTitle(title);

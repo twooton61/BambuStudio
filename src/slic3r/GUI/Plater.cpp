@@ -11221,6 +11221,7 @@ private:
     void update_plugin_when_launch(wxCommandEvent& event);
     // path to project folder stored with no extension
     boost::filesystem::path     m_project_folder;
+    wxString                    m_project_path;
 
     /* display project name */
     wxString                    m_project_name;
@@ -21268,6 +21269,12 @@ void Plater::priv::set_project_name(const wxString& project_name)
 void Plater::priv::set_project_filename(const wxString& filename)
 {
     boost::filesystem::path full_path = into_path(filename);
+    m_project_path.clear();
+    if (!filename.empty() && filename != DEFAULT_PROJECT_NAME && filename != _L("Untitled")) {
+        boost::system::error_code ec;
+        m_project_path = from_path(full_path.is_absolute() ? full_path : fs::absolute(full_path, ec));
+    }
+
     boost::filesystem::path ext = full_path.extension();
     //if (boost::iequals(ext.string(), ".amf")) {
     //    // Remove the first extension.
@@ -30719,6 +30726,11 @@ void Plater::update_print_error_info(int code, std::string msg, std::string extr
 wxString Plater::get_project_filename(const wxString& extension) const
 {
     return p->get_project_filename(extension);
+}
+
+const wxString& Plater::get_project_path() const
+{
+    return p->m_project_path;
 }
 
 wxString Plater::get_export_gcode_filename(const wxString & extension, bool only_filename, bool export_all) const

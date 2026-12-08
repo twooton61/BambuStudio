@@ -48,8 +48,7 @@ void BBLTopbarArt::DrawLabel(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& it
     dc.SetTextForeground(*wxWHITE);
 #endif
 
-    const wxString label = wxControl::Ellipsize(item.GetLabel(), dc, wxELLIPSIZE_END, std::max(rect.width - 2, 0));
-    int textWidth = dc.GetTextExtent(label).x;
+    const wxString label = wxControl::Ellipsize(item.GetLabel(), dc, wxELLIPSIZE_MIDDLE, std::max(rect.width - 2, 0), wxELLIPSIZE_FLAGS_NONE);
     wxFontMetrics fm = dc.GetFontMetrics();
     int textHeight = fm.ascent + fm.descent;
 
@@ -57,15 +56,7 @@ void BBLTopbarArt::DrawLabel(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& it
     clipRect.width -= 1;
     dc.SetClippingRegion(clipRect);
 
-    int textX, textY;
-    if (textWidth < rect.GetWidth()) {
-        textX = rect.x + 1 + (rect.width - textWidth) / 2;
-    }
-    else {
-        textX = rect.x + 1;
-    }
-    textY = rect.y + (rect.height - textHeight) / 2;
-    dc.DrawText(label, textX, textY);
+    dc.DrawText(label, rect.x + 1, rect.y + (rect.height - textHeight) / 2);
     dc.DestroyClippingRegion();
 }
 
@@ -253,6 +244,11 @@ void BBLTopbar::Init(wxFrame* parent)
     m_redo_item->SetShortHelp(_L("Redo") + " (" + ctrl + "Y)");
 
     AddDipSpacer(10);
+    // Use the space between the buttons without increasing the toolbar's minimum width.
+    m_title_item = this->AddLabel(ID_TITLE, "", 0);
+    m_title_item->SetProportion(1);
+
+    AddDipSpacer(10);
 
     wxBitmap calib_bitmap          = create_scaled_bitmap("calib_sf", nullptr, TOPBAR_ICON_SIZE);
     wxBitmap calib_bitmap_inactive = create_scaled_bitmap("calib_sf_inactive", nullptr, TOPBAR_ICON_SIZE);
@@ -260,16 +256,6 @@ void BBLTopbar::Init(wxFrame* parent)
     m_calib_item->SetDisabledBitmap(calib_bitmap_inactive);
 
     AddDipSpacer(10);
-    this->AddStretchSpacer(1);
-
-    // The title takes whatever width the buttons leave and is ellipsized to it when drawn, so it
-    // never adds to the toolbar's minimum width and cannot push the window buttons out of view.
-    m_title_item = this->AddLabel(ID_TITLE, "", 0);
-    m_title_item->SetProportion(2);
-    m_title_item->SetAlignment(wxALIGN_CENTRE);
-
-    AddDipSpacer(10);
-    this->AddStretchSpacer(1);
 
     m_publish_bitmap = create_scaled_bitmap("topbar_publish", nullptr, TOPBAR_ICON_SIZE);
     m_publish_item = this->AddTool(ID_PUBLISH, "", m_publish_bitmap);
@@ -483,10 +469,13 @@ wxMenu* BBLTopbar::GetCalibMenu()
     return &m_calib_menu;
 }
 
-void BBLTopbar::SetTitle(wxString title)
+void BBLTopbar::SetTitle(const wxString& title)
 {
+    if (m_title_item->GetLabel() == title)
+        return;
+
     m_title_item->SetLabel(title);
-    m_title_item->SetAlignment(wxALIGN_CENTRE);
+    m_title_item->SetShortHelp(title);
     this->Refresh();
 }
 

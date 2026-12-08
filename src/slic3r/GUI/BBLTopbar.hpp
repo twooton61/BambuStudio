@@ -45,7 +45,7 @@ public:
     void AddDropDownMenuItem(wxMenuItem* menu_item);
     wxMenu *GetTopMenu();
     wxMenu *GetCalibMenu();
-    void SetTitle(wxString title);
+    void SetTitle(const wxString& title);
     void SetMaximizedSize();
     void SetWindowSize();
 
