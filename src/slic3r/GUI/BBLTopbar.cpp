@@ -12,6 +12,10 @@
 #include "PartPlate.hpp"
 #include "ReleaseNote.hpp"
 #include "libslic3r/Log.hpp"
+#include "libslic3r/BuildInfo.hpp"
+#include "libslic3r_version.h"
+
+#include <wx/clipbrd.h>
 
 #define TOPBAR_ICON_SIZE  18
 
@@ -27,6 +31,7 @@ enum CUSTOM_ID
     ID_MODEL_STORE,
     ID_PUBLISH,
     ID_CALIB,
+    ID_BUILD,
     ID_TOOL_BAR = 3200,
     ID_AMS_NOTEBOOK,
 };
@@ -37,6 +42,12 @@ public:
     virtual void DrawLabel(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& item, const wxRect& rect) wxOVERRIDE;
     virtual void DrawBackground(wxDC& dc, wxWindow* wnd, const wxRect& rect) wxOVERRIDE;
     virtual void DrawButton(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& item, const wxRect& rect) wxOVERRIDE;
+
+    // Copy icon drawn right after the title text. An empty bitmap hides it.
+    wxBitmap m_copy_bitmap;
+    bool     m_copy_hover = false;
+    // Where DrawLabel last drew the copy icon, in toolbar client coordinates; empty when hidden.
+    wxRect   m_copy_rect;
 };
 
 void BBLTopbarArt::DrawLabel(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& item, const wxRect& rect)
@@ -47,8 +58,18 @@ void BBLTopbarArt::DrawLabel(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& it
 #else
     dc.SetTextForeground(*wxWHITE);
 #endif
+    if (item.GetId() == ID_BUILD)
+        dc.SetTextForeground(wxColour(172, 172, 172));
 
-    const wxString label = wxControl::Ellipsize(item.GetLabel(), dc, wxELLIPSIZE_MIDDLE, std::max(rect.width - 2, 0), wxELLIPSIZE_FLAGS_NONE);
+    // The title keeps room for the copy icon so a long path shortens instead of hiding it.
+    const bool show_copy = item.GetId() == ID_TITLE && m_copy_bitmap.IsOk();
+    const wxSize icon_size = show_copy ? m_copy_bitmap.GetScaledSize() : wxSize(0, 0);
+    const int icon_pad = wnd->FromDIP(3);
+    const int icon_gap = wnd->FromDIP(4);
+    const int icon_box_w = show_copy ? icon_size.x + 2 * icon_pad : 0;
+    const int text_max_w = std::max(rect.width - 2 - (show_copy ? icon_gap + icon_box_w : 0), 0);
+
+    const wxString label = wxControl::Ellipsize(item.GetLabel(), dc, wxELLIPSIZE_MIDDLE, text_max_w, wxELLIPSIZE_FLAGS_NONE);
     wxFontMetrics fm = dc.GetFontMetrics();
     int textHeight = fm.ascent + fm.descent;
 
@@ -57,6 +78,19 @@ void BBLTopbarArt::DrawLabel(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& it
     dc.SetClippingRegion(clipRect);
 
     dc.DrawText(label, rect.x + 1, rect.y + (rect.height - textHeight) / 2);
+
+    if (item.GetId() == ID_TITLE)
+        m_copy_rect = wxRect();
+    if (show_copy) {
+        const int box_h = icon_size.y + 2 * icon_pad;
+        m_copy_rect = wxRect(rect.x + 1 + dc.GetTextExtent(label).x + icon_gap, rect.y + (rect.height - box_h) / 2, icon_box_w, box_h);
+        if (m_copy_hover) {
+            dc.SetPen(wxPen(m_highlightColour));
+            dc.SetBrush(wxBrush(m_highlightColour.ChangeLightness(40)));
+            dc.DrawRectangle(m_copy_rect);
+        }
+        dc.DrawBitmap(m_copy_bitmap, m_copy_rect.x + icon_pad, m_copy_rect.y + icon_pad, true);
+    }
     dc.DestroyClippingRegion();
 }
 
@@ -184,7 +218,8 @@ BBLTopbar::BBLTopbar(wxWindow* pwin, wxFrame* parent)
 
 void BBLTopbar::Init(wxFrame* parent)
 {
-    SetArtProvider(new BBLTopbarArt());
+    m_topbar_art = new BBLTopbarArt();
+    SetArtProvider(m_topbar_art);
     m_frame = parent;
     m_skip_popup_file_menu = false;
     m_skip_popup_dropdown_menu = false;
@@ -262,7 +297,15 @@ void BBLTopbar::Init(wxFrame* parent)
     m_publish_disable_bitmap = create_scaled_bitmap("topbar_publish_disable", nullptr, TOPBAR_ICON_SIZE);
     m_publish_item->SetDisabledBitmap(m_publish_disable_bitmap);
     this->EnableTool(m_publish_item->GetId(), false);
-    AddDipSpacer(4);
+    AddDipSpacer(10);
+
+    wxString build = wxString::FromUTF8(Slic3r::build_git_describe());
+    if (build.empty())
+        build = "v" SLIC3R_VERSION;
+    m_build_item = this->AddLabel(ID_BUILD, build);
+    m_build_item->SetShortHelp(_L("Build") + ": " + build + "\n" + _L("Version") + ": " SLIC3R_VERSION);
+    UpdateBuildLabelWidth();
+    AddDipSpacer(10);
 
     /*wxBitmap model_store_bitmap = create_scaled_bitmap("topbar_store", nullptr, TOPBAR_ICON_SIZE);
     m_model_store_item = this->AddTool(ID_MODEL_STORE, "", model_store_bitmap);
@@ -313,6 +356,67 @@ void BBLTopbar::Init(wxFrame* parent)
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnUndo, this, wxID_UNDO);
     //this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnModelStoreClicked, this, ID_MODEL_STORE);
     this->Bind(wxEVT_AUITOOLBAR_TOOL_DROPDOWN, &BBLTopbar::OnPublishClicked, this, ID_PUBLISH);
+    this->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent& event) {
+        SetCopyHover(false);
+        event.Skip();
+    });
+
+    m_copy_feedback_timer.SetOwner(this);
+    this->Bind(wxEVT_TIMER, [this](wxTimerEvent&) { UpdateCopyIcon(); }, m_copy_feedback_timer.GetId());
+}
+
+void BBLTopbar::UpdateBuildLabelWidth()
+{
+    // A label sized to its text alone loses its last characters to DrawLabel's margin and clip.
+    wxClientDC dc(this);
+    dc.SetFont(GetArtProvider()->GetFont());
+    m_build_item->SetMinSize(wxSize(dc.GetTextExtent(m_build_item->GetLabel()).x + FromDIP(4), -1));
+}
+
+bool BBLTopbar::IsOverCopyIcon()
+{
+    return !m_topbar_art->m_copy_rect.IsEmpty() && m_topbar_art->m_copy_rect.Contains(ScreenToClient(::wxGetMousePosition()));
+}
+
+wxString BBLTopbar::CopyIconTip() const
+{
+    return m_copy_feedback_timer.IsRunning() ? _L("Copied") : _L("Copy project path");
+}
+
+void BBLTopbar::UpdateCopyIcon()
+{
+    m_topbar_art->m_copy_bitmap = m_project_path.empty() ? wxNullBitmap :
+        create_scaled_bitmap(m_copy_feedback_timer.IsRunning() ? "tooltip_copy_checked" : "tooltip_copy", this, TOPBAR_ICON_SIZE);
+    if (m_topbar_art->m_copy_hover) {
+        m_title_item->SetShortHelp(CopyIconTip());
+        SetToolTip(CopyIconTip());
+    }
+    Refresh();
+}
+
+void BBLTopbar::SetCopyHover(bool hover)
+{
+    if (m_topbar_art->m_copy_hover == hover)
+        return;
+
+    m_topbar_art->m_copy_hover = hover;
+    // The toolbar shows the hovered item's short help, so the title's help doubles as the icon's tooltip.
+    m_title_item->SetShortHelp(hover ? CopyIconTip() : m_title_item->GetLabel());
+    SetToolTip(m_title_item->GetShortHelp());
+    SetCursor(hover ? wxCursor(wxCURSOR_HAND) : wxNullCursor);
+    Refresh();
+}
+
+void BBLTopbar::CopyProjectPath()
+{
+    if (m_project_path.empty() || !wxTheClipboard->Open())
+        return;
+
+    wxTheClipboard->SetData(new wxTextDataObject(m_project_path));
+    wxTheClipboard->Close();
+
+    m_copy_feedback_timer.StartOnce(1500);
+    UpdateCopyIcon();
 }
 
 void BBLTopbar::AddDipSpacer(int dip)
@@ -469,14 +573,15 @@ wxMenu* BBLTopbar::GetCalibMenu()
     return &m_calib_menu;
 }
 
-void BBLTopbar::SetTitle(const wxString& title)
+void BBLTopbar::SetTitle(const wxString& title, const wxString& path)
 {
-    if (m_title_item->GetLabel() == title)
+    if (m_title_item->GetLabel() == title && m_project_path == path)
         return;
 
+    m_project_path = path;
     m_title_item->SetLabel(title);
-    m_title_item->SetShortHelp(title);
-    this->Refresh();
+    m_title_item->SetShortHelp(m_topbar_art->m_copy_hover ? CopyIconTip() : title);
+    UpdateCopyIcon();
 }
 
 void BBLTopbar::SetMaximizedSize()
@@ -526,7 +631,8 @@ void BBLTopbar::Rescale() {
     item->SetBitmap(create_scaled_bitmap("calib_sf", nullptr, TOPBAR_ICON_SIZE));
     item->SetDisabledBitmap(create_scaled_bitmap("calib_sf_inactive", nullptr, TOPBAR_ICON_SIZE));
 
-    item = this->FindTool(ID_TITLE);
+    UpdateCopyIcon();
+    UpdateBuildLabelWidth();
 
     /*item = this->FindTool(ID_PUBLISH);
     item->SetBitmap(create_scaled_bitmap("topbar_publish", this, TOPBAR_ICON_SIZE));
@@ -599,8 +705,8 @@ void BBLTopbar::OnMouseLeftDClock(wxMouseEvent& mouse)
 {
     wxPoint mouse_pos = ::wxGetMousePosition();
     // check whether mouse is not on any tool item
-    if (this->FindToolByCurrentPosition() != NULL &&
-        this->FindToolByCurrentPosition() != m_title_item) {
+    wxAuiToolBarItem* hit = this->FindToolByCurrentPosition();
+    if ((hit != NULL && hit != m_title_item && hit != m_build_item) || IsOverCopyIcon()) {
         mouse.Skip();
         return;
     }
@@ -670,8 +776,13 @@ void BBLTopbar::OnMouseLeftDown(wxMouseEvent& event)
     wxPoint frame_pos = m_frame->GetScreenPosition();
     m_delta = mouse_pos - frame_pos;
 
-    if (FindToolByCurrentPosition() == NULL
-        || this->FindToolByCurrentPosition() == m_title_item)
+    if (IsOverCopyIcon()) {
+        CopyProjectPath();
+        return;
+    }
+
+    wxAuiToolBarItem* hit = FindToolByCurrentPosition();
+    if (hit == NULL || hit == m_title_item || hit == m_build_item)
     {
         CaptureMouse();
 #ifdef __WXMSW__
@@ -702,6 +813,7 @@ void BBLTopbar::OnMouseMotion(wxMouseEvent& event)
     if (!HasCapture()) {
         //m_frame->OnMouseMotion(event);
 
+        SetCopyHover(IsOverCopyIcon());
         event.Skip();
         return;
     }

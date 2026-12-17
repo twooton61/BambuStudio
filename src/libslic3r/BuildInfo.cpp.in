@@ -7,4 +7,6 @@ const char* build_time() { return "@SLIC3R_BUILD_TIME@"; }
 
 const char* build_commit() { return "@SLIC3R_COMPILE_VERSION@"; }
 
+const char* build_git_describe() { return "@SLIC3R_GIT_DESCRIBE@"; }
+
 } // namespace Slic3r

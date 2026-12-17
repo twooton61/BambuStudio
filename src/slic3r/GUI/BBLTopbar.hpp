@@ -2,12 +2,15 @@
 
 #include "wx/wxprec.h"
 #include "wx/aui/auibar.h"
+#include "wx/timer.h"
 
 #include "SelectMachine.hpp"
 #include "DeviceManager.hpp"
 
 
 using namespace Slic3r::GUI;
+
+class BBLTopbarArt;
 
 class BBLTopbar : public wxAuiToolBar
 {
@@ -45,7 +48,14 @@ public:
     void AddDropDownMenuItem(wxMenuItem* menu_item);
     wxMenu *GetTopMenu();
     wxMenu *GetCalibMenu();
-    void SetTitle(const wxString& title);
+    /**
+     * \brief Show \p title in the topbar; a non-empty \p path enables the copy button, which copies it
+     */
+    void SetTitle(const wxString& title, const wxString& path = wxEmptyString);
+    /**
+     * \brief Copy the project path to the clipboard and show the copied check on the title's copy icon
+     */
+    void CopyProjectPath();
     void SetMaximizedSize();
     void SetWindowSize();
 
@@ -64,6 +74,11 @@ private:
      * \brief Add a fixed spacer of \p dip device-independent pixels that follows DPI changes in Rescale()
      */
     void AddDipSpacer(int dip);
+    void UpdateBuildLabelWidth();
+    bool IsOverCopyIcon();
+    wxString CopyIconTip() const;
+    void UpdateCopyIcon();
+    void SetCopyHover(bool hover);
 
     wxFrame* m_frame;
     wxAuiToolBarItem* m_file_menu_item;
@@ -74,6 +89,10 @@ private:
     wxMenu* m_file_menu;
     wxMenu m_calib_menu;
     wxAuiToolBarItem* m_title_item;
+    BBLTopbarArt* m_topbar_art; // owned by wxAuiToolBar
+    wxAuiToolBarItem* m_build_item;
+    wxString m_project_path;
+    wxTimer m_copy_feedback_timer;
     wxAuiToolBarItem* m_account_item;
     wxAuiToolBarItem* m_model_store_item;
 

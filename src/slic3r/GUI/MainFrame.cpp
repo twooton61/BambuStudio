@@ -1342,7 +1342,7 @@ void MainFrame::update_title()
     const wxString title = (dirty && !name.empty()) ? ("* " + name) : name;
     if (m_topbar) {
         const wxString& path = m_plater->get_project_path();
-        m_topbar->SetTitle(path.empty() ? title : (dirty ? "* " + path : path));
+        m_topbar->SetTitle(path.empty() ? title : (dirty ? "* " + path : path), path);
     }
 
     if (title == m_title_cache)

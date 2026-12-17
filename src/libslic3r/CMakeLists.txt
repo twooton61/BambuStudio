@@ -16,6 +16,26 @@ execute_process(
 set(SLIC3R_COMPILE_VERSION "${GIT_SHA1}")
 endif()
 
+# Shown in the topbar to identify a build, e.g. "v02.09.02.65-4-ge4c3f2ae7-dirty".
+execute_process(
+    COMMAND git describe --tags --always --dirty
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE SLIC3R_GIT_DESCRIBE
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+# Reconfigure after each commit, checkout or reset so the build id does not go stale.
+execute_process(
+    COMMAND git rev-parse --absolute-git-dir
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE SLIC3R_GIT_DIR
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if (SLIC3R_GIT_DIR AND EXISTS "${SLIC3R_GIT_DIR}/logs/HEAD")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SLIC3R_GIT_DIR}/logs/HEAD")
+endif()
+
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/libslic3r_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h @ONLY)
 # Values that change on every configure go to one generated source file, not to the widely included version header.
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/BuildInfo.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/BuildInfo.cpp @ONLY)

@@ -21,4 +21,12 @@ const char* build_time();
  */
 const char* build_commit();
 
+/**
+ * \brief Output of `git describe --tags --always --dirty` at configure time, such as "v02.09.02.65-4-ge4c3f2ae7-dirty"
+ *
+ * \note Empty when the source is not a git checkout. CMake reconfigures when HEAD moves, but not when the
+ *       working tree only becomes dirty or clean.
+ */
+const char* build_git_describe();
+
 } // namespace Slic3r
