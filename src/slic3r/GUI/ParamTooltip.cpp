@@ -28,6 +28,10 @@
 #include <wx/settings.h>
 #include <wx/utils.h>
 #include <wx/clipbrd.h>
+
+#ifdef __WXGTK__
+#include <gtk/gtk.h>
+#endif
 #include <wx/panel.h>
 #ifdef __WIN32__
 #include <wx/msw/wrapwin.h>
@@ -561,6 +565,15 @@ ParamTooltip::ParamTooltip() : wxPopupWindow(wxGetApp().mainframe, wxBORDER_NONE
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     SetBackgroundColour(light_palette().card_bg);
+
+#ifdef __WXGTK__
+    // wxPopupWindow leaves the X11 window type unset. XWayland compositors such as Hyprland
+    // then give the card keyboard and pointer focus when it maps, the settings row gets a
+    // leave event and hides it, and the card blinks on and off or blocks clicks. Mark it as a
+    // tooltip so the compositor leaves focus on the main window.
+    gtk_window_set_type_hint(GTK_WINDOW(GetHandle()), GDK_WINDOW_TYPE_HINT_TOOLTIP);
+    gtk_window_set_accept_focus(GTK_WINDOW(GetHandle()), FALSE);
+#endif
 
     build_layout();
 
