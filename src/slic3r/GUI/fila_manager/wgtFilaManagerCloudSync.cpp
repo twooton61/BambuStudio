@@ -52,22 +52,26 @@ inline std::string err_body_tail(const std::string& err)
 #endif
 }
 
-bool filament_is_support_by_setting_id(const std::string& setting_id)
+bool filament_is_support_by_setting_id(const std::string& setting_id, PresetBundle* presets)
 {
     bool is_support = false;
-    if (wxGetApp().preset_bundle) {
-        auto info = wxGetApp().preset_bundle->get_filament_by_filament_id(setting_id);
+    if (!presets)
+        presets = wxGetApp().preset_bundle;
+    if (presets) {
+        auto info = presets->get_filament_by_filament_id(setting_id);
         is_support = info.has_value() ? info->is_support : false;
     }
     return is_support;
 }
 
-std::string filament_type_by_setting_id(const std::string& setting_id)
+std::string filament_type_by_setting_id(const std::string& setting_id, PresetBundle* presets)
 {
-    if (!wxGetApp().preset_bundle)
+    if (!presets)
+        presets = wxGetApp().preset_bundle;
+    if (!presets)
         return {};
 
-    auto info = wxGetApp().preset_bundle->get_filament_by_filament_id(setting_id);
+    auto info = presets->get_filament_by_filament_id(setting_id);
     return info.has_value() ? info->filament_type : std::string{};
 }
 
@@ -278,6 +282,11 @@ FilamentSpool wgtFilaManagerCloudSync::cloud_json_to_spool(const nlohmann::json&
 
 nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_json(const FilamentSpool& s)
 {
+    return spool_to_cloud_json(s, nullptr);
+}
+
+nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_json(const FilamentSpool& s, PresetBundle* presets)
+{
     // Cloud CreateFilamentV2Req / UpdateFilamentV2Req schema (camelCase).
     nlohmann::json j;
 
@@ -295,7 +304,7 @@ nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_json(const FilamentSpool&
     // back to the material type for the display name and encode monochrome as 2.
     j["filamentName"]   = s.series.empty() ? s.material_type : s.series;
     j["filamentId"]     = s.filament_id;
-    j["isSupport"]      = filament_is_support_by_setting_id(s.filament_id);
+    j["isSupport"]      = filament_is_support_by_setting_id(s.filament_id, presets);
     if (has_valid_rfid)
         j["RFID"]       = s.tag_uid;
     j["color"]          = s.color_code;
@@ -303,7 +312,7 @@ nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_json(const FilamentSpool&
         normalize_fila_manager_color_type(s.color_type, s.colors.size())); // STUDIO-17977: was hardcoded 2
     if (!s.colors.empty())                       // STUDIO-17977: surface colors[] when multicolor
         j["colors"]     = s.colors;
-    const std::string tray_id_name = s.tray_id_name.empty() ? tray_id_name_by_filament_color(s) : s.tray_id_name;
+    const std::string tray_id_name = s.tray_id_name.empty() && !presets ? tray_id_name_by_filament_color(s) : s.tray_id_name;
     j["trayIdName"] = tray_id_name;
     j["rolls"]      = 1;
 
@@ -502,6 +511,11 @@ void wgtFilaManagerCloudSync::push_spool_to_cloud(const std::string& spool_id)
 
 nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_update_patch(const nlohmann::json& p)
 {
+    return spool_to_cloud_update_patch(p, nullptr);
+}
+
+nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_update_patch(const nlohmann::json& p, PresetBundle* presets)
+{
     // UpdateFilamentV2Req（swagger 权威定义，设计于 design-user.api / design-user-swagger.json）：
     //   id              int64   required  ← 由 client 负责塞入，本函数不处理
     //   filamentVendor  string  optional
@@ -553,7 +567,7 @@ nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_update_patch(const nlohma
     take_str("filamentId",      "filamentId");      // tolerate cloud-field patches
     take_bool("is_support",     "isSupport");       // 同上
     if (j.contains("filamentId") && j.at("filamentId").is_string())
-        j["isSupport"] = filament_is_support_by_setting_id(j.at("filamentId").get<std::string>());
+        j["isSupport"] = filament_is_support_by_setting_id(j.at("filamentId").get<std::string>(), presets);
     take_str("color_code",      "color");
     // STUDIO-17977: colors[] is now a first-class local field; pass it through
     // when the patch carries an explicit colors array.
@@ -630,7 +644,13 @@ nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_update_patch(const nlohma
 nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_update_json(const FilamentSpool& s,
                                                                    const nlohmann::json& local_patch)
 {
-    nlohmann::json j = spool_to_cloud_update_patch(local_patch);
+    return spool_to_cloud_update_json(s, local_patch, nullptr);
+}
+
+nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_update_json(const FilamentSpool& s,
+    const nlohmann::json& local_patch, PresetBundle* presets)
+{
+    nlohmann::json j = spool_to_cloud_update_patch(local_patch, presets);
     if (j.empty())
         return j;
 
@@ -661,7 +681,7 @@ nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_update_json(const Filamen
         if (setting_id.empty()) setting_id = patch_str("filamentId");
         if (!setting_id.empty()) updated.filament_id = setting_id;
         if (!updated.filament_id.empty()) {
-            std::string filament_type = filament_type_by_setting_id(updated.filament_id);
+            std::string filament_type = filament_type_by_setting_id(updated.filament_id, presets);
             if (filament_type.empty()) filament_type = updated.material_type;
             if (!filament_type.empty()) j["filamentType"] = filament_type;
         }
@@ -678,7 +698,7 @@ nlohmann::json wgtFilaManagerCloudSync::spool_to_cloud_update_json(const Filamen
         if (local_patch.contains("color_type") && local_patch.at("color_type").is_number())
             updated.color_type = local_patch.at("color_type").get<int>();
 
-        const std::string tray_id_name = tray_id_name_by_filament_color(updated);
+        const std::string tray_id_name = presets ? std::string() : tray_id_name_by_filament_color(updated);
         j["trayIdName"] = tray_id_name;
     }
 

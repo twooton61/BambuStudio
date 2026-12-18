@@ -106,6 +106,7 @@ using namespace nlohmann;
 
 #ifdef SLIC3R_GUI
     #include "slic3r/GUI/GUI_Init.hpp"
+    #include "slic3r/GUI/fila_manager/FilamentImport.hpp"
 #endif /* SLIC3R_GUI */
 
 using namespace Slic3r;
@@ -1728,6 +1729,17 @@ int CLI::run(int argc, char **argv)
     set_current_thread_name("bambustu_main");
     // Save the thread ID of the main thread.
     save_main_thread_id();
+
+#if defined(__linux__) && defined(SLIC3R_GUI)
+    // This internal entry point returns before wx, GTK or X11 initialization.
+    if (argc == 4 && std::string_view(argv[1]) == "--filament-import-headless" &&
+        std::string_view(argv[2]) == "--datadir" && *argv[3] != '\0') {
+        boost::nowide::nowide_filesystem();
+        if (!this->setup(argc - 1, argv + 1))
+            return CLI_INVALID_PARAMS;
+        return Slic3r::GUI::run_filament_import_headless();
+    }
+#endif
 
     // Epoch for [perf] startup stage timing (filter logs with "[perf]").
     perf_startup_begin("startup.cli_run");

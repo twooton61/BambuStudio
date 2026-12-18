@@ -20,6 +20,12 @@ FILAMENT_ID = "P1122334"
 PRINTER = "Bambu Lab X1 Carbon 0.4 nozzle"
 PROCESS = "0.20mm Fixture PLA Standard @BBL X1C"
 VARIANT = "Fixture PLA Tuned @Bambu Lab X1 Carbon 0.4 nozzle"
+NEW_FAMILY = "Fixture PLA Matte @" + PRINTER
+NEW_VARIANT = "Fixture PLA Matte Tuned @" + PRINTER
+FRESH_PROCESS = "0.20mm Fixture PLA Matte @BBL X1C"
+CREATE_KEY = "435a3305-ae46-4faa-8e78-1d934511684d"
+SECOND_KEY = "28dce333-8b26-4e2c-8670-ccb716c31d58"
+UNCERTAIN_KEY = "224cdc1b-8283-44c7-90a0-184b87f58056"
 
 
 def write_json(path, data):
@@ -52,7 +58,7 @@ def run(args, root, runtime):
     write_json(family_path, family)
     inventory = cloud / "inventory.json"
     write_json(inventory, {
-        "puts": [], "creates": 0,
+        "puts": [], "creates": 0, "settings": {},
         "spools": [
             {"id": i, "filamentVendor": "Fixture", "filamentType": "PLA", "filamentName": "PLA Standard",
              "filamentId": "GFA00", "inPrinter": i == 24, "color": "#69E21B", "netWeight": 1000,
@@ -67,9 +73,9 @@ def run(args, root, runtime):
                     "-o", str(sdk)], check=True)
     (plugins / "libBambuSource.so").symlink_to(sdk.name)
 
-    env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(root / "config"),
+    env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(root / "config"),
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "share"),
-               BAMBU_FILAMENT_TEST_FIXTURE=str(cloud), GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1",
+               BAMBU_FILAMENT_TEST_FIXTURE=str(cloud), GDK_BACKEND="x11", GDK_SCALE="1", LANG="C.UTF-8", LIBGL_ALWAYS_SOFTWARE="1",
                SSL_CERT_FILE=str(REPO / "resources/cert/slicer_base64.cer"))
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DBUS_SESSION_BUS_ADDRESS", None)
@@ -83,9 +89,12 @@ def run(args, root, runtime):
         raise RuntimeError("Xvfb did not start")
     env["DISPLAY"] = ":" + display
 
-    def call(*argv, status=None, error=None):
-        result = subprocess.run([str(CLI), "--datadir", str(data), "filament", *argv, "--json"],
+    def call(*argv, status=None, error=None, running_only=False):
+        flags = ["--running-only"] if running_only else []
+        result = subprocess.run([str(CLI), "--datadir", str(data), "--studio", args.studio,
+                                 *flags, "filament", *argv, "--json"],
                                 env=env, capture_output=True, text=True, timeout=40)
+        assert result.stdout, result.stderr
         response = json.loads(result.stdout)
         if status is not None:
             assert response["status"] == status, response
@@ -93,15 +102,39 @@ def run(args, root, runtime):
             assert response.get("error") == error, response
         return response
 
+    def xdotool(*args_for_x11):
+        return subprocess.check_output([args.xdotool, *args_for_x11], env=env, text=True, timeout=10).strip()
+
+    def open_preferences(studio):
+        candidates = visible_windows(studio)
+        # The fixture starts with a single editor window visible.
+        assert len(candidates) == 1, [(window, xdotool("getwindowname", window)) for window in candidates]
+        main_window = candidates[0]
+        xdotool("windowfocus", "--sync", main_window)
+        xdotool("mousemove", "--window", main_window, "618", "410", "click", "1")
+        xdotool("key", "ctrl+p")
+        dialog = xdotool("search", "--sync", "--onlyvisible", "--name", "^Preferences$")
+        xdotool("windowfocus", "--sync", dialog)
+        xdotool("mousemove", "1279", "799")
+        return dialog, xdotool("getwindowfocus"), named_windows(studio)
+
+    def visible_windows(studio):
+        return xdotool("search", "--onlyvisible", "--pid", str(studio.pid)).splitlines()
+
+    def named_windows(studio):
+        captions = {window: xdotool("getwindowname", window) for window in visible_windows(studio)}
+        return {window: caption for window, caption in captions.items() if caption}
+
     def start():
         studio = subprocess.Popen([args.studio, "--datadir", str(data)], env=env, cwd=root,
                                   stdout=studio_output, stderr=subprocess.STDOUT)
         for _ in range(120):
             if studio.poll() is not None:
                 raise RuntimeError(f"Studio exited with {studio.returncode}")
-            response = call("context")
+            response = call("context", running_only=True)
             if response["status"] == "complete":
                 assert response["account"] == "fixture" and response["prepare_printer_preset"] == PRINTER, response
+                assert response["transport"] == "running", response
                 return studio
             time.sleep(0.25)
         studio.terminate()
@@ -189,10 +222,16 @@ def run(args, root, runtime):
             assert len(state["puts"]) == 3 and state["spools"][-1]["note"] == "Second test note", state
 
             variant = {**family, "name": VARIANT, "filament_settings_id": [VARIANT], "inherits": FAMILY}
+            modal = open_preferences(studio) if args.xdotool else None
             variant_plan = plan(filament=variant, note="Second test note")
             assert variant_plan["presets"][VARIANT]["local"] == "install", variant_plan
             result = call("import", "--apply", variant_plan["plan_id"], status="complete")
             assert result["presets"][VARIANT]["local"] == "saved", result
+            if modal:
+                dialog, focus, windows = modal
+                assert xdotool("getwindowfocus") == focus
+                assert named_windows(studio) == windows, (windows, named_windows(studio))
+                assert xdotool("getwindowname", dialog) == "Preferences"
             assert json.loads(config.read_text())["spool_slicer_presets"]["25"] == VARIANT
             assert cloud_state() == state
 
@@ -207,6 +246,98 @@ def run(args, root, runtime):
             assert result["slicer_link_local"] == "reused", result
             assert json.loads(config.read_text())["presets"]["machine"] == PRINTER
             assert cloud_state() == state
+            assert (cloud / "sessions").read_text().splitlines() == ["display", "display"]
+
+            stop(studio)
+            studio = None
+            settings = json.loads(config.read_text())
+            settings["app"]["sync_user_preset"] = True
+            write_json(config, settings)
+            (cloud / "mode").write_text("signed-out")
+            call("context", status="failed", error="sign_in_required")
+            (cloud / "mode").write_text("")
+            assert call("context", status="complete")["transport"] == "headless"
+
+            new_family = {**family, "name": NEW_FAMILY, "filament_settings_id": [NEW_FAMILY],
+                          "inherits": "Generic PLA"}
+            del new_family["filament_id"]
+            new_spool = {"create_key": CREATE_KEY, "brand": "Fixture", "material_type": "PLA",
+                         "series": "Matte", "color_code": "#123456", "remaining_g": 950,
+                         "total_g": 1000, "diameter_mm": 1.75}
+            fresh_process = {**request["process"], "name": FRESH_PROCESS, "print_settings_id": FRESH_PROCESS}
+            new_variant = {**new_family, "name": NEW_VARIANT, "filament_settings_id": [NEW_VARIANT],
+                           "inherits": NEW_FAMILY, "filament_flow_ratio": ["0.96"]}
+            new_manifest = {"printer_preset": PRINTER, "family_preset": NEW_FAMILY,
+                            "family": new_family, "filament": new_variant,
+                            "spool": new_spool, "process": fresh_process,
+                            "note": "Fresh fixture roll"}
+
+            def new_plan(request, **expected):
+                write_json(manifest, request)
+                return call("import", "--dry-run", str(manifest), **expected)
+
+            def verified(result, expected_id, target=NEW_FAMILY):
+                assert result.get("status") == "complete" and result["spool_id"] == expected_id, result
+                assert result["spool_cloud"] == "verified" and result["slicer_link_usable_for_target"], result
+                assert result["slicer_link_local"] in {"saved", "reused"}, result
+                assert json.loads(config.read_text())["spool_slicer_presets"][expected_id] == target
+                assert result["presets"][target]["cloud"] == "synced", result
+
+            missing = {**new_spool}
+            del missing["remaining_g"]
+            new_plan({**new_manifest, "spool": missing}, status="failed", error="required_field: remaining_g")
+            ready = new_plan(new_manifest, status="ready")
+            assert ready["family_action"] == ready["spool_action"] == "create", ready
+            assert cloud_state()["creates"] == 0
+            fresh = call("import", "--apply", ready["plan_id"], status="complete")
+            verified(fresh, "26", target=NEW_VARIANT)
+            assert fresh["presets"][NEW_FAMILY]["cloud"] == "synced", fresh
+            assert fresh["presets"][FRESH_PROCESS]["cloud"] == "synced", fresh
+            family_id = fresh["filament_id"]
+            assert family_id != FILAMENT_ID
+            installed_root = preset_dir / "filament/base" / f"{NEW_FAMILY}.json"
+            assert json.loads(installed_root.read_text())["inherits"] == ""
+
+            calibrated = {**new_family, "filament_flow_ratio": ["0.85"]}
+            new_plan({**new_manifest, "family": calibrated}, status="failed",
+                     error="preset_conflict: " + NEW_FAMILY)
+            reuse = {"printer_preset": PRINTER, "family_preset": NEW_FAMILY,
+                     "filament": {"reuse": NEW_FAMILY}, "note": "Second physical roll",
+                     "spool": {**new_spool, "create_key": SECOND_KEY, "remaining_g": 0}}
+            ready = new_plan(reuse, status="ready")
+            assert ready["family_action"] == "reuse" and ready["spool_action"] == "create", ready
+
+            (cloud / "mode").write_text("exit_after_create")
+            call("import", "--apply", ready["plan_id"], status="interrupted",
+                 error="headless_studio_failed")
+            assert cloud_state()["creates"] == 2
+            (cloud / "mode").write_text("")
+            interrupted = call("status", ready["plan_id"], status="interrupted")
+            assert interrupted["spool_cloud"] == "in_flight_unknown"
+            retry = new_plan(reuse, status="ready")
+            assert retry["spool_action"] == "reuse" and retry["spool_id"] == "27", retry
+            verified(call("import", "--apply", retry["plan_id"]), "27")
+            verified(call("import", "--apply", retry["plan_id"]), "27")
+            retry_again = new_plan(reuse, status="ready")
+            verified(call("import", "--apply", retry_again["plan_id"]), "27")
+            inventory_state = cloud_state()
+            assert inventory_state["creates"] == 2
+            assert [(row["id"], row["filamentId"], row["netWeight"], row["note"])
+                    for row in inventory_state["spools"][-2:]] == [
+                (26, family_id, 950, "Fresh fixture roll"), (27, family_id, 0, "Second physical roll")]
+            assert len(inventory_state["settings"]) == 3
+
+            changed = {**reuse, "spool": {**reuse["spool"], "remaining_g": 20}}
+            new_plan(changed, status="failed", error="spool_create_key_conflict")
+
+            uncertain = {**reuse, "spool": {**reuse["spool"], "create_key": UNCERTAIN_KEY}}
+            ready = new_plan(uncertain, status="ready")
+            (cloud / "mode").write_text("timeout_without_create")
+            call("import", "--apply", ready["plan_id"], status="partial", error="cloud_create_unconfirmed")
+            (cloud / "mode").write_text("")
+            new_plan(uncertain, status="failed", error="cloud_create_unconfirmed")
+            assert len(cloud_state()["spools"]) == 27 and cloud_state()["creates"] == 3
+            assert set((cloud / "sessions").read_text().splitlines()[2:]) == {"headless"}
         finally:
             if studio is not None:
                 stop(studio)
@@ -219,6 +350,7 @@ if __name__ == "__main__":
     parser.add_argument("--studio", required=True, type=lambda path: str(Path(path).resolve()))
     parser.add_argument("--xvfb", default="Xvfb")
     parser.add_argument("--cxx", default="c++")
+    parser.add_argument("--xdotool", help="Exercise an existing modal in the fixture's isolated X server")
     parser.add_argument("--workdir", type=Path, help="Keep the isolated state and log at this new directory")
     args = parser.parse_args()
     # Keep the socket path short even if the requested work directory is deep.

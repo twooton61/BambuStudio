@@ -41,9 +41,11 @@ extern "C" {
 std::string bambu_network_get_version() { return BAMBU_NETWORK_AGENT_VERSION; }
 void *bambu_network_create_agent(std::string) {
     fixture = std::getenv("BAMBU_FILAMENT_TEST_FIXTURE");
+    std::ofstream(fixture / "sessions", std::ios::app)
+        << (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY") ? "display" : "headless") << '\n';
     return &fixture;
 }
-bool bambu_network_is_user_login(void *) { return true; }
+bool bambu_network_is_user_login(void *) { return mode() != "signed-out"; }
 bool bambu_network_is_server_connected(void *) { return true; }
 std::string bambu_network_get_user_id(void *) { return mode() == "other-account" ? "other" : "fixture"; }
 std::string bambu_network_get_user_name(void *) { return "Test account"; }
@@ -89,13 +91,63 @@ int bambu_network_update_filament_spool(void *, std::string id, std::string requ
     return behavior == "404" ? 404 : behavior == "timeout_after_write" ? BAMBU_NETWORK_ERR_TIMEOUT : 0;
 }
 
-int bambu_network_create_filament_spool(void *, std::string, std::string *)
+int bambu_network_create_filament_spool(void *, std::string request, std::string *response)
 {
     std::lock_guard<std::mutex> lock(inventory_mutex);
     auto state = inventory();
     state["creates"] = state.at("creates").get<int>() + 1;
+    const auto behavior = mode();
+    if (behavior == "timeout_without_create") {
+        save(state);
+        return BAMBU_NETWORK_ERR_TIMEOUT;
+    }
+    auto spool = json::parse(request);
+    if (spool.value("rolls", 0) != 1 || spool.value("createType", "") != "manual" ||
+        spool.contains("RFID") || spool.contains("id"))
+        return 400;
+    spool["id"] = 25 + state.at("creates").get<int>();
+    state["spools"].push_back(spool);
     save(state);
-    return 500;
+    if (behavior == "exit_after_create")
+        std::_Exit(88);
+    *response = json{{"data", {{"id", spool.at("id")}}}}.dump();
+    return 0;
+}
+
+int bambu_network_get_setting_list2(void *, std::string, BBL::CheckFn check, BBL::ProgressFn, BBL::WasCancelledFn)
+{
+    const auto state = inventory();
+    for (const auto &entry : state.at("settings"))
+        check(entry.get<std::map<std::string, std::string>>());
+    return 0;
+}
+
+int bambu_network_get_user_presets(void *, std::map<std::string, std::map<std::string, std::string>> *presets)
+{
+    const auto state = inventory();
+    *presets = state.at("settings").get<std::map<std::string, std::map<std::string, std::string>>>();
+    return 0;
+}
+
+std::string bambu_network_request_setting_id(void *, std::string name,
+    std::map<std::string, std::string> *values, unsigned int *code)
+{
+    std::lock_guard<std::mutex> lock(inventory_mutex);
+    auto state = inventory();
+    auto &settings = state.at("settings");
+    for (const auto &existing : settings) {
+        if (existing.at("name") == name && existing.at("type") == values->at("type")) {
+            *code = 409;
+            return {};
+        }
+    }
+    const auto id = "fixture-setting-" + std::to_string(settings.size() + 1);
+    (*values)["name"] = name;
+    (*values)["setting_id"] = id;
+    settings[id] = *values;
+    save(state);
+    *code = 200;
+    return id;
 }
 
 } // extern "C"

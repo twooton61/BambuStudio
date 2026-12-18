@@ -10,7 +10,7 @@
 #include "AmsAutoPushThrottle.h"
 #include "wgtFilaManagerStore.h"
 
-namespace Slic3r { namespace GUI {
+namespace Slic3r { class PresetBundle; namespace GUI {
 
 class wgtFilaManagerCloudClient;
 struct FilamentSpool;
@@ -61,8 +61,12 @@ public:
     int last_pull_error_code() const { return m_last_pull_error_code; }
     const std::string& last_pull_error_message() const { return m_last_pull_error_message; }
     static nlohmann::json spool_to_cloud_json(const FilamentSpool& spool);
+    static nlohmann::json spool_to_cloud_json(const FilamentSpool& spool, PresetBundle* presets);
     static nlohmann::json spool_to_cloud_update_patch(const nlohmann::json& local_patch);
+    static nlohmann::json spool_to_cloud_update_patch(const nlohmann::json& local_patch, PresetBundle* presets);
     static nlohmann::json spool_to_cloud_update_json(const FilamentSpool& spool, const nlohmann::json& local_patch);
+    static nlohmann::json spool_to_cloud_update_json(const FilamentSpool& spool, const nlohmann::json& local_patch,
+                                                     PresetBundle* presets);
     static FilamentSpool cloud_json_to_spool(const nlohmann::json& j);
 
 private:

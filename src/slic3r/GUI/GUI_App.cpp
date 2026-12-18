@@ -2822,6 +2822,10 @@ void GUI_App::init_app_config()
         m_datadir_redefined = true;
     }
 
+#ifdef __linux__
+    lock_filament_import_gui_data();
+#endif
+
     // start log here
     const auto& enc_opts = s_get_log_enc_opts();
     const std::string log_dir = (boost::filesystem::path(data_dir()) / "log").string();
