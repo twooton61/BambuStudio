@@ -107,6 +107,9 @@ using namespace nlohmann;
 #ifdef SLIC3R_GUI
     #include "slic3r/GUI/GUI_Init.hpp"
     #include "slic3r/GUI/fila_manager/FilamentImport.hpp"
+    #ifdef __linux__
+        #include <openssl/x509.h>
+    #endif
 #endif /* SLIC3R_GUI */
 
 using namespace Slic3r;
@@ -1731,6 +1734,18 @@ int CLI::run(int argc, char **argv)
     save_main_thread_id();
 
 #if defined(__linux__) && defined(SLIC3R_GUI)
+    // The network plug-in can be built with a different OpenSSL trust-store
+    // path. Point it at the distribution's CA bundle when none was supplied.
+    const char *cert_env = X509_get_default_cert_file_env();
+    const char *cert_file = std::getenv(cert_env);
+    if (!cert_file || !*cert_file) {
+        for (const char *candidate : {"/etc/ssl/certs/ca-certificates.crt", X509_get_default_cert_file()}) {
+            if (access(candidate, R_OK) == 0) {
+                setenv(cert_env, candidate, 1);
+                break;
+            }
+        }
+    }
     // This internal entry point returns before wx, GTK or X11 initialization.
     if (argc == 4 && std::string_view(argv[1]) == "--filament-import-headless" &&
         std::string_view(argv[2]) == "--datadir" && *argv[3] != '\0') {

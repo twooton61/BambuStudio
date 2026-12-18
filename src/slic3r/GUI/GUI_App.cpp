@@ -2897,7 +2897,7 @@ void GUI_App::copy_older_config()
     preset_bundle->copy_files(m_older_data_dir_path);
 }
 
-std::map<std::string, std::string> GUI_App::get_extra_header()
+std::map<std::string, std::string> studio_http_headers(const AppConfig *config, std::string language)
 {
     std::map<std::string, std::string> extra_headers;
     extra_headers.insert(std::make_pair("X-BBL-Client-Type", "slicer"));
@@ -2918,10 +2918,15 @@ std::map<std::string, std::string> GUI_App::get_extra_header()
     wxGetOsVersion(&major, &minor, &micro);
     std::string os_version = (boost::format("%1%.%2%.%3%") % major % minor % micro).str();
     extra_headers.insert(std::make_pair("X-BBL-OS-Version", os_version));
-    if (app_config)
-        extra_headers.insert(std::make_pair("X-BBL-Device-ID", app_config->get("slicer_uuid")));
-    extra_headers.insert(std::make_pair("X-BBL-Language", convert_studio_language_to_api(into_u8(current_language_code_safe()))));
+    if (config)
+        extra_headers.insert(std::make_pair("X-BBL-Device-ID", config->get("slicer_uuid")));
+    extra_headers.insert(std::make_pair("X-BBL-Language", convert_studio_language_to_api(std::move(language))));
     return extra_headers;
+}
+
+std::map<std::string, std::string> GUI_App::get_extra_header()
+{
+    return studio_http_headers(app_config, into_u8(current_language_code_safe()));
 }
 
 //BBS

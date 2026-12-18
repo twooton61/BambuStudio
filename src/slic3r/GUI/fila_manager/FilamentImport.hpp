@@ -1,9 +1,16 @@
 #ifndef slic3r_FilamentImport_hpp_
 #define slic3r_FilamentImport_hpp_
 
-#ifdef __linux__
+#include <map>
+#include <string>
 
-namespace Slic3r::GUI {
+namespace Slic3r {
+class AppConfig;
+namespace GUI {
+
+std::map<std::string, std::string> studio_http_headers(const AppConfig *config, std::string language);
+
+#ifdef __linux__
 
 class GUI_App;
 
@@ -14,7 +21,8 @@ void start_filament_import(GUI_App &app);
 void stop_filament_import();
 void invalidate_filament_import_session();
 
-} // namespace Slic3r::GUI
-
 #endif
+
+} // namespace GUI
+} // namespace Slic3r
 #endif

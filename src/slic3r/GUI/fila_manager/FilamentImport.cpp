@@ -689,8 +689,10 @@ json FilamentImport::list(int offset)
             query.limit = page_size;
             return agent.get_filament_spools(query, &body);
         }, [this, op, offset](int code, json result) {
-            if (code != BAMBU_NETWORK_SUCCESS)
+            if (code != BAMBU_NETWORK_SUCCESS) {
+                op->result["cloud_code"] = code;
                 throw ImportError(inventory_error(code));
+            }
             const auto &records = cloud_records(result);
             json page = json::array();
             for (const auto &record : records) {
@@ -1500,6 +1502,7 @@ json headless_request(const json &request)
     network.set_config_dir(data_dir());
     network.init_log();
     network.set_cert_file(resources_dir() + "/cert", "slicer_base64.cer");
+    network.set_extra_http_header(studio_http_headers(&config, config.get("language")));
     network.set_country_code(config.get_country_code());
     network.start();
     if (!network.is_user_login())

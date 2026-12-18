@@ -12,6 +12,7 @@ namespace {
 using json = nlohmann::json;
 std::filesystem::path fixture;
 std::mutex inventory_mutex;
+bool has_studio_headers = false;
 
 json inventory()
 {
@@ -45,6 +46,13 @@ void *bambu_network_create_agent(std::string) {
         << (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY") ? "display" : "headless") << '\n';
     return &fixture;
 }
+int bambu_network_set_extra_http_header(void *, std::map<std::string, std::string> headers)
+{
+    has_studio_headers = headers["X-BBL-Client-Type"] == "slicer" &&
+        !headers["X-BBL-Client-Version"].empty() && headers["X-BBL-OS-Type"] == "linux";
+    return 0;
+}
+
 bool bambu_network_is_user_login(void *) { return mode() != "signed-out"; }
 bool bambu_network_is_server_connected(void *) { return true; }
 std::string bambu_network_get_user_id(void *) { return mode() == "other-account" ? "other" : "fixture"; }
@@ -53,6 +61,8 @@ std::string bambu_network_get_user_name(void *) { return "Test account"; }
 int bambu_network_get_filament_spools(void *, BBL::FilamentQueryParams query, std::string *response)
 {
     std::lock_guard<std::mutex> lock(inventory_mutex);
+    if (!has_studio_headers)
+        return 400;
     const auto state = inventory();
     const auto &records = state.at("spools");
     json hits = json::array();
