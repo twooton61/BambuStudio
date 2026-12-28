@@ -1509,6 +1509,15 @@ void PlaterPresetComboBox::OnSelect(wxCommandEvent &evt)
             return;
         }
         evt.StopPropagation();
+        if (marker == LABEL_ITEM_DEFAULT_PROJECT_PRINTER) {
+            const Preset &printer = m_collection->get_selected_preset();
+            AppConfig &config = *wxGetApp().app_config;
+            const bool is_default = config.get(default_project_printer_key) == printer.name;
+            config.set(default_project_printer_key, is_default ? std::string() : printer.name);
+            config.save();
+            update();
+            return;
+        }
         if (marker == LABEL_ITEM_MARKER || marker == LABEL_ITEM_DISABLED)
             return;
         //if (marker == LABEL_ITEM_WIZARD_PRINTERS)
@@ -1974,6 +1983,12 @@ void PlaterPresetComboBox::update()
         else if (m_type == Preset::TYPE_SLA_MATERIAL)
             set_label_marker(Append(separator(L("Add/Remove materials")), *bmp), LABEL_ITEM_WIZARD_MATERIALS);
         else {
+            if (selected_preset && selected_preset->printer_technology() == ptFFF && !selected_preset->is_default &&
+                !selected_preset->is_external && !selected_preset->is_project_embedded) {
+                const bool is_default = wxGetApp().app_config->get(default_project_printer_key) == selected_preset->name;
+                const wxString action = is_default ? _L("Clear default printer for projects") : _L("Set this printer as default for projects");
+                set_label_marker(Append(action, *bmp), LABEL_ITEM_DEFAULT_PROJECT_PRINTER);
+            }
             set_label_marker(Append(separator(L("Select/Remove printers(system presets)")), *bmp), LABEL_ITEM_WIZARD_PRINTERS);
             set_label_marker(Append(separator(L("Create printer")), *bmp), LABEL_ITEM_WIZARD_ADD_PRINTERS);
         }

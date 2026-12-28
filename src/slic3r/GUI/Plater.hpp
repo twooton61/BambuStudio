@@ -301,6 +301,7 @@ public:
     void open_extruder_settings_dialog();
 
     PlaterPresetComboBox *  printer_combox();
+    void                    set_project_printer_notice(const wxString &message, std::function<void()> use_original = {});
     ObjectList*             obj_list();
     ObjectSettings*         obj_settings();
     ObjectLayers*           obj_layers();
@@ -466,7 +467,7 @@ public:
     void reset_flags_when_new_or_close_project();
     int new_project(bool skip_confirm = false, bool silent = false, const wxString &project_name = wxString());
     // BBS: save & backup
-    int load_project(wxString const & filename = "", wxString const & originfile = "-");
+    int load_project(wxString const & filename = "", wxString const & originfile = "-", bool use_project_printer = false);
     int save_project(bool saveAs = false);
     //BBS download project by project id
     void import_model_id(wxString download_info);

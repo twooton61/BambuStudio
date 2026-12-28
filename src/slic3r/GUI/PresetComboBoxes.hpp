@@ -53,6 +53,7 @@ public:
         LABEL_ITEM_WIZARD_FILAMENTS,
         LABEL_ITEM_WIZARD_MATERIALS,
         LABEL_ITEM_WIZARD_ADD_PRINTERS,
+        LABEL_ITEM_DEFAULT_PROJECT_PRINTER,
 
         LABEL_ITEM_MAX,
 	};
@@ -203,6 +204,8 @@ bool should_show_filament_synced_badge(PresetComboBox *combo, int selection, int
 class PlaterPresetComboBox : public PresetComboBox
 {
 public:
+    static constexpr const char *default_project_printer_key = "default_project_printer";
+
     PlaterPresetComboBox(wxWindow *parent, Preset::Type preset_type);
     ~PlaterPresetComboBox();
 

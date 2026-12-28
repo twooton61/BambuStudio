@@ -363,7 +363,8 @@ public:
      */
     void        sync_with_edited_preset();
     // Select a new preset, possibly delete the current one.
-    bool select_preset(std::string preset_name = "", bool delete_current = false, const std::string &last_selected_ph_printer_name = "", bool force_select = false, bool force_no_transfer = false);
+    bool select_preset(std::string preset_name = "", bool delete_current = false, const std::string &last_selected_ph_printer_name = "",
+                       bool force_select = false, bool force_no_transfer = false, bool switching_loaded_project_printer = false);
 	bool		may_discard_current_dirty_preset(PresetCollection* presets = nullptr, const std::string& new_printer_name = "", bool no_transfer = false, ForceOption force_op = ForceOption::fopNone);
 
     virtual void    clear_pages();

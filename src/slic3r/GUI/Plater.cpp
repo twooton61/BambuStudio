@@ -923,6 +923,10 @@ struct Sidebar::priv
 
     // Printer
     wxSizer *             vsizer_printer      = nullptr;
+    wxPanel *             project_printer_notice = nullptr;
+    wxStaticText *        project_printer_message = nullptr;
+    wxHyperlinkCtrl *     original_printer_link = nullptr;
+    std::function<void()> use_original_project_printer;
     // Printer - preset
     StaticBox * panel_printer_preset = nullptr;
     wxStaticBitmap *      image_printer       = nullptr;
@@ -1299,6 +1303,7 @@ void Sidebar::priv::layout_printer(bool isBBL, NozzleLayout layout)
         hsizer_printer->Add(panel_printer_bed, 0, wxLEFT | wxEXPAND, FromDIP(4));
         hsizer_printer->Add(btn_sync_printer, 0, wxLEFT | wxEXPAND, FromDIP(4));
         vsizer_printer->Add(hsizer_printer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(4));
+        vsizer_printer->Add(project_printer_notice, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(4));
         vsizer_printer->AddSpacer(FromDIP(4));
         // Printer - extruder
 
@@ -4375,6 +4380,22 @@ Sidebar::Sidebar(Plater *parent)
         dual->set_on_edit([this](int extruder, const std::string &diameter, NozzleVolumeType type) {
             p->edit_dual_nozzle(extruder, diameter, type);
         });
+
+        p->project_printer_notice = new wxPanel(p->m_panel_printer_content);
+        auto *notice_sizer = new wxBoxSizer(wxHORIZONTAL);
+        p->project_printer_message = new wxStaticText(p->project_printer_notice, wxID_ANY, wxEmptyString,
+                                                      wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+        p->project_printer_message->SetForegroundColour(ThemeColor::TextPrimary);
+        p->project_printer_message->SetMinSize(wxSize(1, p->project_printer_message->GetCharHeight()));
+        p->original_printer_link = new wxHyperlinkCtrl(p->project_printer_notice, wxID_ANY, _L("Use original preset"), wxEmptyString);
+        p->original_printer_link->Bind(wxEVT_HYPERLINK, [this](wxHyperlinkEvent &) {
+            if (p->use_original_project_printer)
+                CallAfter(p->use_original_project_printer);
+        });
+        notice_sizer->Add(p->project_printer_message, 1, wxEXPAND | wxRIGHT, FromDIP(4));
+        notice_sizer->Add(p->original_printer_link, 0, wxALIGN_CENTER_VERTICAL);
+        p->project_printer_notice->SetSizer(notice_sizer);
+        p->project_printer_notice->Hide();
 
         p->vsizer_printer = new wxBoxSizer(wxVERTICAL);
         p->layout_printer(true, NozzleLayout::DualExtruder);
@@ -8045,6 +8066,17 @@ void Sidebar::sync_ams_list(bool is_from_big_sync_btn)
 PlaterPresetComboBox* Sidebar::printer_combox()
 {
     return p->combo_printer;
+}
+
+void Sidebar::set_project_printer_notice(const wxString &message, std::function<void()> use_original)
+{
+    p->use_original_project_printer = std::move(use_original);
+    p->project_printer_message->SetLabel(message);
+    p->project_printer_message->SetToolTip(message);
+    p->original_printer_link->Show(bool(p->use_original_project_printer));
+    p->project_printer_notice->Show(!message.empty());
+    p->project_printer_notice->Layout();
+    m_scrolled_sizer->Layout();
 }
 
 ObjectList* Sidebar::obj_list()
@@ -15082,6 +15114,7 @@ void Plater::priv::reset(bool apply_presets_change)
     }
 
     project.reset();
+    sidebar->set_project_printer_notice({});
 
     wxGetApp().sidebar().printer_combox()->clear_selected_dev_id();
     //BBS: reset all project embedded presets
@@ -25028,9 +25061,113 @@ bool Plater::try_sync_preset_with_connected_printer(int& nozzle_diameter)
     return true;
 }
 
+// Resolve the default before loading the file. Loading a 3MF can make the author's
+// printer preset visible and replace the last-used preset in AppConfig.
+static std::string default_printer_for_project()
+{
+    auto &app = wxGetApp();
+    PresetBundle &bundle = *app.preset_bundle;
+    AppConfig &config = *app.app_config;
+    const auto usable = [](const Preset &preset) {
+        return preset.printer_technology() == ptFFF && !preset.is_default &&
+               !preset.is_external && !preset.is_project_embedded;
+    };
+    const std::string saved = config.get(PlaterPresetComboBox::default_project_printer_key);
+    if (const Preset *preset = bundle.printers.find_preset(saved, false, true); preset && usable(*preset))
+        return preset->name;
+
+    std::string known_model_id;
+    if (DeviceManager *devices = app.getDeviceManager()) {
+        const auto owned = devices->get_my_machine_list();
+        if (owned.size() > 1)
+            return {};
+        if (owned.size() == 1) {
+            MachineObject *machine = owned.begin()->second;
+            if (machine->is_online() && machine->is_info_ready())
+                if (const Preset *live = get_printer_preset(machine); live && usable(*live))
+                    return live->name;
+            known_model_id = machine->get_show_printer_type();
+        }
+    }
+    if (known_model_id.empty()) {
+        // At startup Studio may only have the ID of the last device. Use it if the
+        // local device records agree that it is the only known printer.
+        const std::string last_device = config.get("user_last_selected_machine");
+        bool remembered = false;
+        for (const char *section : {"access_code", "user_access_code"}) {
+            if (!config.has_section(section) || config.get_section(section).empty())
+                continue;
+            const auto &records = config.get_section(section);
+            if (records.size() != 1 || records.count(last_device) == 0)
+                return {};
+            remembered = true;
+        }
+        if (remembered)
+            known_model_id = DevPrinterConfigUtil::get_model_id_by_dev_id(last_device);
+    }
+
+    const Preset &current = bundle.printers.get_selected_preset();
+    if (!known_model_id.empty()) {
+        if (usable(current) && bundle.printers.get_edited_preset().get_current_printer_type(&bundle) == known_model_id)
+            return current.name;
+        for (const auto &entry : bundle.vendors) {
+            for (const auto &model : entry.second.models) {
+                if (model.model_id == known_model_id) {
+                    const Preset *preset = bundle.printers.find_system_preset_by_model_and_variant(model.name, "0.4");
+                    return preset && usable(*preset) ? preset->name : std::string();
+                }
+            }
+        }
+        return {};
+    }
+
+    // A single installed printer model also works without a network plug-in or account.
+    const Preset *installed = nullptr;
+    bool multiple_variants = false;
+    for (const Preset &preset : bundle.printers) {
+        if (!preset.is_system || !preset.vendor || !usable(preset))
+            continue;
+        const auto &model = preset.config.opt_string("printer_model");
+        const auto &variant = preset.config.opt_string("printer_variant");
+        if (!config.get_variant(preset.vendor->id, model, variant))
+            continue;
+        if (installed && installed->config.opt_string("printer_model") != model)
+            return {};
+        multiple_variants |= installed != nullptr;
+        if (!installed || variant == "0.4")
+            installed = &preset;
+    }
+    if (!installed)
+        return {};
+    if (usable(current) && current.config.opt_string("printer_model") == installed->config.opt_string("printer_model"))
+        return current.name;
+    if (!multiple_variants || installed->config.opt_string("printer_variant") == "0.4")
+        return installed->name;
+    return {};
+}
+
+static bool can_auto_switch_project_printer(const Preset &source, const Preset &target, const DynamicPrintConfig &project_config)
+{
+    const auto *source_nozzles = source.config.option<ConfigOptionFloatsNullable>("nozzle_diameter");
+    const auto *target_nozzles = target.config.option<ConfigOptionFloatsNullable>("nozzle_diameter");
+    if (source.printer_technology() != target.printer_technology() || multi_nozzle_diameter_mode_enabled(project_config) ||
+        !source_nozzles || !target_nozzles || source_nozzles->size() != 1 || source_nozzles->values != target_nozzles->values)
+        return false;
+
+    // Let the user review a switch that can reduce the build volume and require rearrangement.
+    const auto *source_bed = source.config.option<ConfigOptionPoints>("printable_area");
+    const auto *target_bed = target.config.option<ConfigOptionPoints>("printable_area");
+    if (!source_bed || !target_bed || source_bed->values.empty() || target_bed->values.empty())
+        return false;
+    const Vec2d source_size = BoundingBoxf(source_bed->values).size();
+    const Vec2d target_size = BoundingBoxf(target_bed->values).size();
+    return (target_size.array() >= source_size.array()).all() &&
+           target.config.opt_float("printable_height") >= source.config.opt_float("printable_height");
+}
+
 // BBS: FIXME, missing resotre logic
 int Plater::load_project(wxString const &filename2,
-    wxString const& originfile)
+    wxString const& originfile, bool use_project_printer)
 {
     // The project path is rendered into the home page recent-file list as raw HTML, so quotes or
     // angle brackets anywhere in it - a parent directory name just as much as the file name - can
@@ -25111,7 +25248,11 @@ int Plater::load_project(wxString const &filename2,
     const bool import_as_model = !load_restore && boost::algorithm::iends_with(path.string(), ".3mf") && !is_bbs_project_3mf(path.string());
     if (import_as_model)
         strategy = LoadStrategy::LoadModel;
-    m_syncing_printer_after_load = !import_as_model && !wxGetApp().app_config->get_bool("skip_printer_check_on_3mf_load");
+    const bool choose_default = !use_project_printer && originfile == "-" && !import_as_model &&
+                                boost::algorithm::iends_with(path.string(), ".3mf");
+    const std::string default_printer = choose_default ? default_printer_for_project() : std::string();
+    m_syncing_printer_after_load = !import_as_model && !use_project_printer &&
+        (!default_printer.empty() || !wxGetApp().app_config->get_bool("skip_printer_check_on_3mf_load"));
 
     // Take the Undo / Redo snapshot.
     reset();
@@ -25127,6 +25268,37 @@ int Plater::load_project(wxString const &filename2,
         input_paths.push_back(into_u8(originfile));
 
     std::vector<size_t> res = load_files(input_paths, strategy);
+
+    if (!res.empty() && !default_printer.empty() && !m_exported_file && !m_only_gcode) {
+        PresetBundle &bundle = *wxGetApp().preset_bundle;
+        const Preset &source = bundle.printers.get_edited_preset();
+        const Preset *target = bundle.printers.find_preset(default_printer, false, true);
+        if (target && source.name != target->name) {
+            if (can_auto_switch_project_printer(source, *target, bundle.project_config)) {
+                const std::string source_model = source.config.opt_string("printer_model");
+                bool aborted = false;
+                p->update_objects_position_when_select_preset([&] {
+                    Tab *printer_tab = wxGetApp().get_tab(Preset::TYPE_PRINTER);
+                    aborted = !printer_tab->select_preset(default_printer, false, "", false, false, true);
+                    if (!aborted)
+                        on_config_change(bundle.full_config());
+                }, &aborted);
+                if (!aborted) {
+                    for (PartPlate *plate : p->partplate_list.get_plate_list()) {
+                        plate->update_slice_result_valid_state(false);
+                        if (Print *print = plate->fff_print())
+                            print->set_gcode_file_invalidated();
+                    }
+                    wxGetApp().update_saved_preset_from_current_preset();
+                    sidebar().set_project_printer_notice(wxString::Format(_L("Adapted from %s"), from_u8(source_model)),
+                        [this, filename] { load_project(filename, "-", true); });
+                    BOOST_LOG_TRIVIAL(info) << "Opened project with default printer preset: " << default_printer;
+                }
+            } else {
+                sidebar().set_project_printer_notice(_L("Review nozzle or plate settings before switching to your default printer."));
+            }
+        }
+    }
 
     reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();
@@ -25186,7 +25358,7 @@ int Plater::load_project(wxString const &filename2,
     m_loading_project = false;
 
     // only pop up in 3mf
-    if (!import_as_model && !this->m_exported_file && !this->m_only_gcode){
+    if (!res.empty() && !import_as_model && !use_project_printer && default_printer.empty() && !m_exported_file && !m_only_gcode) {
         int nozzle_diameter = 1;
         auto ok = try_sync_preset_with_connected_printer(nozzle_diameter);
         if (ok && nozzle_diameter > 1) {
@@ -25247,6 +25419,7 @@ int Plater::save_project(bool saveAs)
 
     wxGetApp().update_saved_preset_from_current_preset();
     reset_project_dirty_after_save();
+    sidebar().set_project_printer_notice({});
     try {
         json j;
         boost::uintmax_t size = boost::filesystem::file_size(into_path(filename));

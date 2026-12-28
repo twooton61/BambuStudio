@@ -7130,7 +7130,8 @@ void Tab::sync_with_edited_preset()
 // Select a preset by a name.If !defined(name), then the default preset is selected.
 // If the current profile is modified, user is asked to save the changes.
 bool Tab::select_preset(
-    std::string preset_name, bool delete_current /*=false*/, const std::string &last_selected_ph_printer_name /* =""*/, bool force_select, bool force_no_transfer)
+    std::string preset_name, bool delete_current, const std::string &last_selected_ph_printer_name, bool force_select,
+    bool force_no_transfer, bool switching_loaded_project_printer)
 {
     auto app_config = wxGetApp().app_config;
     bool auto_transfer = app_config->get("auto_transfer_when_switch_preset") == "true";
@@ -7202,7 +7203,9 @@ bool Tab::select_preset(
     if (current_dirty && print_tab) {
         option_for_dirty_preset = option;
     }
-    if (current_dirty && ! may_discard_current_dirty_preset(nullptr, preset_name, no_transfer, option_for_dirty_preset) && !force_select) {
+    // The imported printer overrides belong to the original 3MF and can be restored by reopening it.
+    const bool review_current_edits = current_dirty && !(printer_tab && switching_loaded_project_printer && !m_presets->saved_is_dirty());
+    if (review_current_edits && !may_discard_current_dirty_preset(nullptr, preset_name, no_transfer, option_for_dirty_preset) && !force_select) {
         canceled = true;
         BOOST_LOG_TRIVIAL(info) << boost::format("current dirty and cancelled");
     } else if (print_tab) {
@@ -7247,6 +7250,7 @@ bool Tab::select_preset(
                 PrinterTechnology    technology;
                 bool    	         old_preset_dirty;
                 bool         	     new_preset_compatible;
+                bool                 transfer_project_process = false;
             };
             std::vector<PresetUpdate> updates = {
                 { Preset::Type::TYPE_PRINT,         &m_preset_bundle->prints,       ptFFF },
@@ -7258,7 +7262,9 @@ bool Tab::select_preset(
             for (PresetUpdate &pu : updates) {
                 pu.old_preset_dirty = (old_printer_technology == pu.technology) && pu.presets->current_is_dirty();
                 pu.new_preset_compatible = (new_printer_technology == pu.technology) && is_compatible_with_printer(pu.presets->get_edited_preset_with_vendor_profile(), new_printer_preset_with_vendor_profile);
-                if (!canceled)
+                pu.transfer_project_process = switching_loaded_project_printer && pu.tab_type == Preset::Type::TYPE_PRINT &&
+                                              pu.old_preset_dirty && !pu.new_preset_compatible && !pu.presets->saved_is_dirty();
+                if (!canceled && !pu.transfer_project_process)
                     canceled = pu.old_preset_dirty && !pu.new_preset_compatible && !may_discard_current_dirty_preset(pu.presets, preset_name, false, option) && !force_select;
             }
             if (!canceled) {
@@ -7266,6 +7272,17 @@ bool Tab::select_preset(
                     // The preset will be switched to a different, compatible preset, or the '-- default --'.
                     if (pu.technology == new_printer_technology)
                         m_dependent_tabs.emplace_back(pu.tab_type);
+                    if (pu.transfer_project_process) {
+                        // Keep settings such as supports and seams over the compatible process
+                        // preset selected for the new printer, with its own compatibility rules.
+                        auto keys = pu.presets->current_dirty_options();
+                        keys.erase(std::remove_if(keys.begin(), keys.end(), [](const std::string &key) {
+                            return key == "compatible_printers" || key == "compatible_printers_condition" ||
+                                   key == "inherits" || key == "print_settings_id";
+                        }), keys.end());
+                        if (!keys.empty())
+                            wxGetApp().get_tab(pu.tab_type)->cache_config_diff(keys);
+                    }
                     if (pu.old_preset_dirty && !pu.new_preset_compatible)
                         pu.presets->discard_current_changes();
                 }
