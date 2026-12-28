@@ -25041,9 +25041,6 @@ int Plater::load_project(wxString const &filename2,
         return wxID_CANCEL;
     }
 
-    model().calib_pa_pattern.reset(nullptr);
-    model().plates_custom_gcodes.clear();
-
     BOOST_LOG_TRIVIAL(info) << "filename is: " << PathSanitizer::sanitize(filename2.ToUTF8().data())
                             << "and originfile is: " << PathSanitizer::sanitize(originfile.ToUTF8().data());
     auto filename = filename2;
@@ -25071,6 +25068,8 @@ int Plater::load_project(wxString const &filename2,
     if (wx_dlg_id == wxID_CANCEL) {
         return wx_dlg_id;
     }
+    model().calib_pa_pattern.reset(nullptr);
+    model().plates_custom_gcodes.clear();
     // we got the real file from here
     PERF_TRACE("load_project");
 
